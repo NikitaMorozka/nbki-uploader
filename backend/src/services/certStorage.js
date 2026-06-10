@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const logger = require('../logger');
-const { toPemCertificate } = require('../utils/certFormat');
+const { parseCertificateFile } = require('../utils/certFormat');
 
 const CERT_TYPES = {
   ca: 'CA НБКИ',
@@ -54,7 +54,7 @@ class CertStorageService {
       throw new Error(`Неизвестный тип сертификата: ${type}`);
     }
 
-    const pem = toPemCertificate(buffer);
+    const pem = parseCertificateFile(buffer);
     fs.writeFileSync(this._pemPath(type), pem, 'utf8');
 
     const manifest = this._readManifest();

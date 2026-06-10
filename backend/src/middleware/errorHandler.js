@@ -26,8 +26,10 @@ function errorHandler(err, req, res, _next) {
     code: err.code || null,
   };
 
+  const rawMessage = err.message || '';
+
   if (err.isAxiosError) {
-    payload.message = err.response?.statusText || err.message || 'Ошибка сети';
+    payload.message = err.response?.statusText || rawMessage || 'Ошибка сети';
     payload.status = err.response?.status || 0;
     payload.body = err.response?.data
       ? String(err.response.data).slice(0, 2000)
@@ -51,6 +53,23 @@ function errorHandler(err, req, res, _next) {
       'Для простой HTTPS-загрузки используйте icrs.demo.nbki.ru; для API с ГОСТ и двухсторонней аутентификацией — ' +
       'reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi с сертификатами testbank2025.';
     payload.status = 0;
+  }
+
+  if (
+    err.code === 'ERR_OSSL_DECODER_UNSUPPORTED' ||
+    err.code === 'ERR_OSSL_PEM_NO_START_LINE' ||
+    rawMessage.includes('decode error') ||
+    rawMessage.includes('digital envelope routines')
+  ) {
+    payload.message =
+      'Ошибка чтения сертификата: неверный формат .cer или ключ. ' +
+      'Загрузите сертификат повторно (PEM/DER/PKCS#7). Для mTLS укажите NBKI_CLIENT_KEY с файлом .key, не .cer.';
+    payload.status = 0;
+  }
+
+  if (err.name === 'CertificateParseError') {
+    payload.message = err.message;
+    payload.status = 400;
   }
 
   if (err.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || err.code === 'SELF_SIGNED_CERT_IN_CHAIN') {

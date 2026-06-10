@@ -119,9 +119,9 @@ export default function CertificatesSection({
         </Stack>
 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Загрузите тестовые или рабочие сертификаты в формате <strong>.cer</strong>.
-          Они сохраняются на сервере и используются при отправке в{' '}
-          <code>reports.demo.nbki.ru</code>.
+          Загрузите сертификаты в формате <strong>.cer</strong> (PEM, DER или PKCS#7).
+          CA используется для TLS-подключения к <code>reports.demo.nbki.ru</code>.
+          Сертификаты подписи и шифрования нужны для формирования отчёта <code>.p7m</code>.
         </Typography>
 
         {CERT_FIELDS.map((field) => (
