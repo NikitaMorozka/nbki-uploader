@@ -2,10 +2,19 @@ import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
+import CertificatesSection from './components/CertificatesSection';
 import TicketsSection from './components/TicketsSection';
 import ActivityLog from './components/ActivityLog';
 import ErrorAlert from './components/ErrorAlert';
-import { uploadFile, fetchTicket, getLastFile, getConfig, parseApiError } from './api/client';
+import {
+  uploadFile,
+  fetchTicket,
+  getLastFile,
+  getConfig,
+  getCertificates,
+  uploadCertificate,
+  parseApiError,
+} from './api/client';
 import { useActivityLog } from './hooks/useActivityLog';
 import { downloadBase64File } from './utils/download';
 
@@ -18,6 +27,7 @@ export default function App() {
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
+  const [uploadingCertType, setUploadingCertType] = useState(null);
 
   const { data: config } = useQuery({
     queryKey: ['config'],
@@ -27,6 +37,11 @@ export default function App() {
   const { data: lastFileData } = useQuery({
     queryKey: ['last-file'],
     queryFn: getLastFile,
+  });
+
+  const { data: certsData } = useQuery({
+    queryKey: ['certificates'],
+    queryFn: getCertificates,
   });
 
   const lastUploadedFile = lastFileData?.filename ?? null;
@@ -76,6 +91,38 @@ export default function App() {
   const handleUpload = () => {
     if (!selectedFile) return;
     uploadMutation.mutate(selectedFile);
+  };
+
+  const handleCertUpload = async (type, file) => {
+    if (!file.name.toLowerCase().endsWith('.cer')) {
+      showNotification('Допустим только формат .cer', 'error');
+      return;
+    }
+
+    setUploadingCertType(type);
+    setGlobalError(null);
+    addLog('info', `Загрузка сертификата: ${file.name}`);
+
+    try {
+      const data = await uploadCertificate(type, file);
+      if (data.success) {
+        queryClient.invalidateQueries({ queryKey: ['certificates'] });
+        addLog('success', data.message);
+        showNotification(data.message, 'success');
+      } else {
+        const err = { message: data.message, status: 400 };
+        setGlobalError(err);
+        addLog('error', data.message, err);
+        showNotification(data.message, 'error');
+      }
+    } catch (error) {
+      const err = parseApiError(error);
+      setGlobalError(err);
+      addLog('error', `Ошибка загрузки сертификата: ${err.message}`, err);
+      showNotification(err.message, 'error');
+    } finally {
+      setUploadingCertType(null);
+    }
   };
 
   const handleFetchTicket = useCallback(
@@ -158,6 +205,12 @@ export default function App() {
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <CertificatesSection
+            certificates={certsData?.certificates}
+            onUpload={handleCertUpload}
+            uploadingType={uploadingCertType}
+          />
+
           <UploadSection
             selectedFile={selectedFile}
             onFileSelect={handleFileSelect}

@@ -64,4 +64,18 @@ export async function getConfig() {
   return data;
 }
 
+export async function getCertificates() {
+  const { data } = await api.get('/certificates');
+  return data;
+}
+
+export async function uploadCertificate(type, file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  const { data } = await api.post(`/certificates/${type}`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+}
+
 export default api;

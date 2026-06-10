@@ -5,7 +5,9 @@ const path = require('path');
 const config = require('../config');
 const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
+const certStorage = require('../services/certStorage');
 const nbkiService = require('../services/nbkiService');
+const { isCerExtension } = require('../utils/certFormat');
 
 const router = express.Router();
 
@@ -155,7 +157,68 @@ router.get('/config', (_req, res) => {
   res.json({
     ticketCount: config.ticketCount,
     maxFileSizeMb: config.maxFileSizeMb,
+    nbkiBaseUrl: config.nbkiBaseUrl,
   });
+});
+
+/** GET /api/certificates — статус загруженных сертификатов */
+router.get('/certificates', (_req, res) => {
+  res.json({
+    success: true,
+    certificates: certStorage.getStatus(),
+  });
+});
+
+/** POST /api/certificates/:type — загрузка сертификата .cer (ca | sign | encrypt) */
+router.post('/certificates/:type', (req, res, next) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) return next(err);
+    next();
+  });
+}, (req, res, next) => {
+  try {
+    const { type } = req.params;
+    const allowed = ['ca', 'sign', 'encrypt'];
+    if (!allowed.includes(type)) {
+      return res.status(400).json({
+        success: false,
+        message: `Некорректный тип сертификата. Допустимые: ${allowed.join(', ')}`,
+      });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Файл не выбран',
+      });
+    }
+
+    const originalName = req.file.originalname;
+    if (!isCerExtension(originalName)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Допустим только формат .cer',
+      });
+    }
+
+    const buffer = fs.readFileSync(req.file.path);
+    const saved = certStorage.saveCertificate(type, buffer, originalName);
+    nbkiService.refreshTls();
+
+    logger.info('Сертификат загружен через WEB', { type, originalName });
+
+    res.json({
+      success: true,
+      message: `Сертификат «${saved.label}» загружен`,
+      certificate: { type, ...saved },
+    });
+  } catch (err) {
+    next(err);
+  } finally {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+    }
+  }
 });
 
 module.exports = router;

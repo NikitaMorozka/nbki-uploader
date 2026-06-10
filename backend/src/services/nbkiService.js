@@ -6,19 +6,31 @@ const logger = require('../logger');
 const { buildHttpsAgent } = require('../httpsAgent');
 const { buildTicketFilenames } = require('../utils/filename');
 
-const httpClient = axios.create({
-  timeout: config.requestTimeoutMs,
-  maxContentLength: Infinity,
-  maxBodyLength: Infinity,
-  validateStatus: () => true,
-  httpsAgent: buildHttpsAgent(),
-});
-
 /**
  * Сервис взаимодействия с НБКИ.
  * Все запросы к внешнему API проходят только через backend.
  */
 class NbkiService {
+  constructor() {
+    this.httpClient = this._createClient();
+  }
+
+  _createClient() {
+    return axios.create({
+      timeout: config.requestTimeoutMs,
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+      validateStatus: () => true,
+      httpsAgent: buildHttpsAgent(),
+    });
+  }
+
+  /** Пересоздаёт HTTPS-агент после загрузки сертификатов */
+  refreshTls() {
+    this.httpClient = this._createClient();
+    logger.info('TLS-конфигурация обновлена');
+  }
+
   get uploadUrl() {
     return `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
   }
@@ -38,7 +50,7 @@ class NbkiService {
 
     logger.info('Отправка файла в НБКИ', { filename: originalName, url: this.uploadUrl });
 
-    const response = await httpClient.post(this.uploadUrl, form, {
+    const response = await this.httpClient.post(this.uploadUrl, form, {
       headers: form.getHeaders(),
     });
 
@@ -55,7 +67,7 @@ class NbkiService {
 
     logger.info('Запрос квитанции', { ticketNumber, primary, fallback });
 
-    let response = await httpClient.get(this._outUrl(primary), {
+    let response = await this.httpClient.get(this._outUrl(primary), {
       responseType: 'arraybuffer',
     });
 
@@ -64,7 +76,7 @@ class NbkiService {
         ticketNumber,
         fallback,
       });
-      response = await httpClient.get(this._outUrl(fallback), {
+      response = await this.httpClient.get(this._outUrl(fallback), {
         responseType: 'arraybuffer',
       });
     }

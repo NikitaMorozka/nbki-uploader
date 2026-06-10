@@ -39,6 +39,8 @@ nbki-uploader/
 | POST | `/api/upload` | Отправка файла в НБКИ |
 | GET | `/api/ticket/:number` | Получение квитанции (1, 2, …) |
 | GET | `/api/last-file` | Имя последнего отправленного файла |
+| GET | `/api/certificates` | Статус загруженных сертификатов |
+| POST | `/api/certificates/:type` | Загрузка сертификата `.cer` (`ca`, `sign`, `encrypt`) |
 | GET | `/api/config` | Публичная конфигурация frontend |
 | GET | `/health` | Проверка состояния backend |
 
@@ -90,8 +92,8 @@ Frontend будет доступен на `http://localhost:5173` (прокси 
 ## Развёртывание в DMZ банка
 
 1. Настройте `.env` с актуальными URL НБКИ.
-2. Убедитесь, что сервер в DMZ имеет сетевой доступ к `icrs.demo.nbki.ru` (простая HTTPS-загрузка) или `reports.demo.nbki.ru` (API с ГОСТ и mTLS).
-3. Для mTLS положите сертификаты в `./certs/` и настройте переменные `NBKI_CLIENT_CERT`, `NBKI_CLIENT_KEY`, `NBKI_CA_CERT` в `.env`.
+2. Убедитесь, что сервер в DMZ имеет сетевой доступ к `reports.demo.nbki.ru`.
+3. Загрузите сертификаты `.cer` через WEB-интерфейс (CA, подпись, шифрование).
 4. Запустите через Docker Compose — Nginx выступает единой точкой входа.
 5. При необходимости настройте TLS на внешнем Nginx/Apache перед контейнером.
 
@@ -130,26 +132,21 @@ TICKET_COUNT=3
 
 ---
 
-## Подключение к НБКИ (TLS/mTLS)
+## Сертификаты НБКИ
 
-Ошибка `SSL alert handshake failure` обычно означает неверный URL или отсутствие клиентского сертификата.
+Сертификаты загружаются через WEB-интерфейс в формате **`.cer`**:
 
-| Режим | URL | Сертификаты |
-|-------|-----|-------------|
-| Простая HTTPS-загрузка GUTDF 7.0 | `https://icrs.demo.nbki.ru/inout/uploadGUTDF.html` | Не требуются (может понадобиться `NBKI_CA_CERT`) |
-| API с ГОСТ и mTLS | `https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi` | testbank2025 (подпись), СГКО тест 2025 (шифрование) |
+| Тип | Назначение |
+|-----|------------|
+| CA НБКИ | Доверие к серверу `reports.demo.nbki.ru` |
+| Подпись (testbank2025) | Сертификат подписи отчёта |
+| Шифрование (СГКО тест 2025) | Сертификат шифрования отчёта |
 
-Пример `.env` для mTLS:
+Файлы сохраняются в `data/certs/` и автоматически применяются при отправке.
 
-```env
-NBKI_BASE_URL=https://reports.demo.nbki.ru
-NBKI_UPLOAD_PATH=/inout/cgi-bin/uploadvb.cgi
-NBKI_CA_CERT=/app/certs/nbki-ca.pem
-NBKI_CLIENT_CERT=/app/certs/testbank2025.pem
-NBKI_CLIENT_KEY=/app/certs/testbank2025.key
-```
-
-> **Важно:** endpoint `reports.demo.nbki.ru` с ГОСТ-алгоритмами может потребовать Node.js, собранный с поддержкой ГОСТ (CryptoPro CSP / российский OpenSSL). Стандартный Node.js в Docker поддерживает mTLS, но не ГОСТ-шифры.
+Адреса по требованиям:
+- Загрузка: `https://reports.demo.nbki.ru/inout/uploadGUTDF.html`
+- Квитанции: `https://reports.demo.nbki.ru/inout/outGUTDF/{имя}_ticketN.zip.{расширение}`
 
 ---
 
