@@ -93,8 +93,14 @@ export default function App() {
     uploadMutation.mutate(selectedFile);
   };
 
-  const handleCertUpload = async (type, file) => {
-    if (!file.name.toLowerCase().endsWith('.cer')) {
+  const handleCertUpload = async (type, file, passphrase = '') => {
+    const name = file.name.toLowerCase();
+    if (type === 'mtls') {
+      if (!name.endsWith('.pfx') && !name.endsWith('.p12')) {
+        showNotification('Контейнер mTLS должен быть .pfx или .p12', 'error');
+        return;
+      }
+    } else if (!name.endsWith('.cer')) {
       showNotification('Допустим только формат .cer', 'error');
       return;
     }
@@ -104,7 +110,7 @@ export default function App() {
     addLog('info', `Загрузка сертификата: ${file.name}`);
 
     try {
-      const data = await uploadCertificate(type, file);
+      const data = await uploadCertificate(type, file, passphrase);
       if (data.success) {
         queryClient.invalidateQueries({ queryKey: ['certificates'] });
         addLog('success', data.message);

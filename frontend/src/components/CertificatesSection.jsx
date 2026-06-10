@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -9,30 +9,32 @@ import {
   CircularProgress,
   Stack,
   Alert,
+  TextField,
 } from '@mui/material';
 import SecurityIcon from '@mui/icons-material/Security';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import VpnKeyIcon from '@mui/icons-material/VpnKey';
 
-const CERT_FIELDS = [
+const CER_FIELDS = [
   {
     type: 'ca',
     label: 'CA НБКИ',
-    hint: 'Корневой/промежуточный сертификат для доверия к серверу НБКИ',
+    hint: 'Корневой сертификат для доверия к серверу',
   },
   {
     type: 'sign',
     label: 'Подпись (testbank2025)',
-    hint: 'Сертификат подписи кредитного отчёта',
+    hint: 'Публичный сертификат подписи отчёта (.cer)',
   },
   {
     type: 'encrypt',
     label: 'Шифрование (СГКО тест 2025)',
-    hint: 'Сертификат шифрования кредитного отчёта',
+    hint: 'Публичный сертификат шифрования отчёта (.cer)',
   },
 ];
 
-function CertRow({ field, certInfo, onUpload, isUploading }) {
+function CerRow({ field, certInfo, onUpload, isUploading }) {
   const inputRef = useRef(null);
   const loaded = certInfo?.loaded;
 
@@ -46,7 +48,6 @@ function CertRow({ field, certInfo, onUpload, isUploading }) {
         py: 1.5,
         borderBottom: '1px solid',
         borderColor: 'divider',
-        '&:last-child': { borderBottom: 0 },
       }}
     >
       <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
@@ -63,15 +64,8 @@ function CertRow({ field, certInfo, onUpload, isUploading }) {
 
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
         {loaded && (
-          <Chip
-            size="small"
-            icon={<CheckCircleIcon />}
-            label="Загружен"
-            color="success"
-            variant="outlined"
-          />
+          <Chip size="small" icon={<CheckCircleIcon />} label="Загружен" color="success" variant="outlined" />
         )}
-
         <input
           ref={inputRef}
           type="file"
@@ -83,13 +77,10 @@ function CertRow({ field, certInfo, onUpload, isUploading }) {
             e.target.value = '';
           }}
         />
-
         <Button
           variant="outlined"
           size="small"
-          startIcon={
-            isUploading ? <CircularProgress size={16} /> : <UploadFileIcon />
-          }
+          startIcon={isUploading ? <CircularProgress size={16} /> : <UploadFileIcon />}
           onClick={() => inputRef.current?.click()}
           disabled={isUploading}
         >
@@ -100,15 +91,79 @@ function CertRow({ field, certInfo, onUpload, isUploading }) {
   );
 }
 
+function MtlsRow({ certInfo, onUpload, isUploading }) {
+  const inputRef = useRef(null);
+  const [passphrase, setPassphrase] = useState('');
+  const loaded = certInfo?.loaded;
+
+  return (
+    <Box
+      sx={{
+        py: 1.5,
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+      }}
+    >
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+        <VpnKeyIcon fontSize="small" color="primary" />
+        <Typography variant="subtitle2">Контейнер mTLS testbank2025</Typography>
+        {loaded && (
+          <Chip size="small" icon={<CheckCircleIcon />} label="Загружен" color="success" variant="outlined" />
+        )}
+      </Stack>
+
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+        Обязателен для подключения к reports.demo.nbki.ru. Экспортируйте из КриптоПро
+        контейнер с приватным ключом в формате .pfx/.p12 (как в браузере).
+      </Typography>
+
+      {loaded && (
+        <Typography variant="body2" sx={{ mb: 1 }} noWrap title={certInfo.originalName}>
+          {certInfo.originalName}
+        </Typography>
+      )}
+
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+        <TextField
+          size="small"
+          type="password"
+          label="Пароль контейнера"
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+          sx={{ minWidth: 200 }}
+        />
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".pfx,.p12"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onUpload('mtls', file, passphrase);
+            e.target.value = '';
+          }}
+        />
+        <Button
+          variant="contained"
+          size="small"
+          startIcon={isUploading ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}
+          onClick={() => inputRef.current?.click()}
+          disabled={isUploading}
+        >
+          {loaded ? 'Заменить .pfx' : 'Загрузить .pfx'}
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
 export default function CertificatesSection({
   certificates,
   onUpload,
   uploadingType,
 }) {
-  const certMap = Object.fromEntries(
-    (certificates ?? []).map((c) => [c.type, c])
-  );
-  const allLoaded = CERT_FIELDS.every((f) => certMap[f.type]?.loaded);
+  const certMap = Object.fromEntries((certificates ?? []).map((c) => [c.type, c]));
+  const mtlsReady = certMap.mtls?.loaded;
 
   return (
     <Card>
@@ -118,14 +173,20 @@ export default function CertificatesSection({
           <Typography variant="h6">Сертификаты НБКИ</Typography>
         </Stack>
 
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Загрузите сертификаты в формате <strong>.cer</strong> (PEM, DER или PKCS#7).
-          CA используется для TLS-подключения к <code>reports.demo.nbki.ru</code>.
-          Сертификаты подписи и шифрования нужны для формирования отчёта <code>.p7m</code>.
-        </Typography>
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Сайт reports.demo.nbki.ru работает в браузере только с КриптоПро (ГОСТ + mTLS).
+          Файлы .cer — это публичная часть. Для отправки через этот сервис дополнительно
+          загрузите контейнер .pfx и установите КриптоПро CSP на сервер приложения.
+        </Alert>
 
-        {CERT_FIELDS.map((field) => (
-          <CertRow
+        <MtlsRow
+          certInfo={certMap.mtls}
+          onUpload={onUpload}
+          isUploading={uploadingType === 'mtls'}
+        />
+
+        {CER_FIELDS.map((field) => (
+          <CerRow
             key={field.type}
             field={field}
             certInfo={certMap[field.type]}
@@ -134,13 +195,13 @@ export default function CertificatesSection({
           />
         ))}
 
-        {allLoaded ? (
+        {mtlsReady ? (
           <Alert severity="success" sx={{ mt: 2 }}>
-            Все сертификаты загружены. Можно отправлять файл в НБКИ.
+            Контейнер mTLS загружен. Убедитесь, что на сервере установлен КриптоПро CSP.
           </Alert>
         ) : (
-          <Alert severity="info" sx={{ mt: 2 }}>
-            Перед первой отправкой загрузите сертификаты CA, подписи и шифрования.
+          <Alert severity="error" sx={{ mt: 2 }}>
+            Без контейнера .pfx отправка в НБКИ невозможна — сервер требует сертификат testbank2025.
           </Alert>
         )}
       </CardContent>

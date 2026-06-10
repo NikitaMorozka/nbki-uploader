@@ -3,12 +3,14 @@ const FormData = require('form-data');
 const fs = require('fs');
 const config = require('../config');
 const logger = require('../logger');
+const certStorage = require('./certStorage');
+const curlTransport = require('./nbkiCurlTransport');
 const { buildHttpsAgent } = require('../httpsAgent');
 const { buildTicketFilenames } = require('../utils/filename');
 
 /**
  * Сервис взаимодействия с НБКИ.
- * Все запросы к внешнему API проходят только через backend.
+ * reports.demo.nbki.ru требует ГОСТ + mTLS → используется curl КриптоПро.
  */
 class NbkiService {
   constructor() {
@@ -28,7 +30,15 @@ class NbkiService {
   /** Пересоздаёт HTTPS-агент после загрузки сертификатов */
   refreshTls() {
     this.httpClient = this._createClient();
-    logger.info('TLS-конфигурация обновлена');
+    logger.info('TLS-конфигурация обновлена', { transport: this._resolveTransport() });
+  }
+
+  _resolveTransport() {
+    if (config.nbkiTransport === 'axios') return 'axios';
+    if (config.nbkiTransport === 'curl') return 'curl';
+    // reports.demo.nbki.ru использует ГОСТ — нужен curl КриптоПро при наличии pfx
+    if (certStorage.isMtlsReady()) return 'curl';
+    return 'axios';
   }
 
   get uploadUrl() {
@@ -39,33 +49,47 @@ class NbkiService {
     return `${config.nbkiBaseUrl}${config.nbkiOutPath}/${filename}`;
   }
 
-  /**
-   * Отправляет файл в НБКИ.
-   * @param {string} filePath — путь к временному файлу
-   * @param {string} originalName — оригинальное имя файла
-   */
   async uploadFile(filePath, originalName) {
+    logger.info('Отправка файла в НБКИ', {
+      filename: originalName,
+      url: this.uploadUrl,
+      transport: this._resolveTransport(),
+    });
+
+    if (this._resolveTransport() === 'curl') {
+      const result = await curlTransport.curlPostFile(this.uploadUrl, filePath, originalName);
+      return { ...result, operation: 'upload' };
+    }
+
     const form = new FormData();
     form.append('file', fs.createReadStream(filePath), originalName);
-
-    logger.info('Отправка файла в НБКИ', { filename: originalName, url: this.uploadUrl });
-
     const response = await this.httpClient.post(this.uploadUrl, form, {
       headers: form.getHeaders(),
     });
-
     return this._normalizeResponse(response, 'upload');
   }
 
-  /**
-   * Запрашивает квитанцию с автоматическим fallback при 404.
-   * @param {string} uploadedFilename — имя ранее отправленного файла
-   * @param {number} ticketNumber — номер квитанции
-   */
   async fetchTicket(uploadedFilename, ticketNumber) {
     const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
 
     logger.info('Запрос квитанции', { ticketNumber, primary, fallback });
+
+    if (this._resolveTransport() === 'curl') {
+      let result = await curlTransport.curlGet(this._outUrl(primary));
+      if (result.status === 404) {
+        logger.info('Квитанция не найдена по primary URL, пробуем fallback', {
+          ticketNumber,
+          fallback,
+        });
+        result = await curlTransport.curlGet(this._outUrl(fallback));
+      }
+      return {
+        ...result,
+        operation: 'ticket',
+        ticketNumber,
+        requestedFilename: result.status === 404 ? primary : primary,
+      };
+    }
 
     let response = await this.httpClient.get(this._outUrl(primary), {
       responseType: 'arraybuffer',
@@ -87,7 +111,6 @@ class NbkiService {
     });
   }
 
-  /** Приводит ответ axios к единому формату для API */
   _normalizeResponse(response, operation, extra = {}) {
     const contentType = response.headers['content-type'] || 'application/octet-stream';
     const isBinary =

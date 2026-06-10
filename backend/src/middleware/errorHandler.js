@@ -49,9 +49,14 @@ function errorHandler(err, req, res, _next) {
 
   if (err.code === 'EPROTO' || err.code === 'ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE') {
     payload.message =
-      'Ошибка TLS/SSL при подключении к НБКИ. Проверьте URL, CA-сертификат и клиентский сертификат (mTLS). ' +
-      'Для простой HTTPS-загрузки используйте icrs.demo.nbki.ru; для API с ГОСТ и двухсторонней аутентификацией — ' +
-      'reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi с сертификатами testbank2025.';
+      'Ошибка TLS/SSL: сервер reports.demo.nbki.ru требует ГОСТ-шифрование и сертификат testbank2025. ' +
+      'Стандартный Node.js это не поддерживает — экспортируйте контейнер из КриптоПро как .pfx, загрузите через WEB ' +
+      'и установите КриптоПро CSP на сервер (NBKI_CURL_BIN=/opt/cprocsp/bin/curl).';
+    payload.status = 0;
+  }
+
+  if (rawMessage.includes('КриптоПро') || rawMessage.includes('curl с поддержкой ГОСТ')) {
+    payload.message = rawMessage;
     payload.status = 0;
   }
 

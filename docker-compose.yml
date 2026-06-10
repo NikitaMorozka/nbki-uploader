@@ -12,7 +12,8 @@ services:
       - DATA_DIR=/app/data
     volumes:
       - backend-data:/app/data
-      - ${NBKI_CERTS_DIR:-./certs}:/app/certs:ro
+      # Раскомментируйте, если КриптоПро CSP установлен на хосте:
+      # - /opt/cprocsp:/opt/cprocsp:ro
     networks:
       - nbki-net
     healthcheck:

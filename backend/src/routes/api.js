@@ -158,6 +158,8 @@ router.get('/config', (_req, res) => {
     ticketCount: config.ticketCount,
     maxFileSizeMb: config.maxFileSizeMb,
     nbkiBaseUrl: config.nbkiBaseUrl,
+    requiresCryptoPro: true,
+    mtlsReady: certStorage.isMtlsReady(),
   });
 });
 
@@ -167,6 +169,50 @@ router.get('/certificates', (_req, res) => {
     success: true,
     certificates: certStorage.getStatus(),
   });
+});
+
+/** POST /api/certificates/mtls — загрузка контейнера .pfx/.p12 для ГОСТ mTLS */
+router.post('/certificates/mtls', (req, res, next) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) return next(err);
+    next();
+  });
+}, (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Файл не выбран',
+      });
+    }
+
+    const originalName = req.file.originalname;
+    if (!/\.(pfx|p12)$/i.test(originalName)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Контейнер mTLS должен быть в формате .pfx или .p12',
+      });
+    }
+
+    const passphrase = req.body?.passphrase || '';
+    const buffer = fs.readFileSync(req.file.path);
+    const saved = certStorage.savePfxContainer(buffer, originalName, passphrase);
+    nbkiService.refreshTls();
+
+    logger.info('Контейнер mTLS загружен через WEB', { originalName });
+
+    res.json({
+      success: true,
+      message: `Контейнер «${saved.label}» загружен. Запросы к НБКИ пойдут через curl КриптоПро.`,
+      certificate: { type: 'mtls', ...saved },
+    });
+  } catch (err) {
+    next(err);
+  } finally {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+    }
+  }
 });
 
 /** POST /api/certificates/:type — загрузка сертификата .cer (ca | sign | encrypt) */
@@ -182,7 +228,7 @@ router.post('/certificates/:type', (req, res, next) => {
     if (!allowed.includes(type)) {
       return res.status(400).json({
         success: false,
-        message: `Некорректный тип сертификата. Допустимые: ${allowed.join(', ')}`,
+        message: `Некорректный тип сертификата. Допустимые: ${allowed.join(', ')}, mtls`,
       });
     }
 

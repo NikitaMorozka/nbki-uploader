@@ -18,6 +18,10 @@ const config = {
   clientPfxPath: process.env.NBKI_CLIENT_PFX || '',
   clientPfxPassphrase: process.env.NBKI_CLIENT_PFX_PASSPHRASE || '',
   tlsRejectUnauthorized: process.env.NBKI_TLS_REJECT_UNAUTHORIZED !== 'false',
+  /** axios | curl | auto (curl при загруженном pfx) */
+  nbkiTransport: process.env.NBKI_TRANSPORT || 'auto',
+  /** Путь к curl КриптоПро, например /opt/cprocsp/bin/curl */
+  nbkiCurlBin: process.env.NBKI_CURL_BIN || '',
 };
 
 module.exports = config;
