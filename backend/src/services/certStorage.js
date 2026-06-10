@@ -8,11 +8,9 @@ const CERT_TYPES = {
   ca: 'CA НБКИ',
   sign: 'Сертификат подписи (testbank2025)',
   encrypt: 'Сертификат шифрования (СГКО тест 2025)',
+  mtls: 'Контейнер mTLS (testbank2025)',
 };
 
-/**
- * Хранение сертификатов, загруженных через WEB-интерфейс.
- */
 class CertStorageService {
   constructor() {
     this.certsDir = path.join(config.dataDir, 'certs');
@@ -28,9 +26,7 @@ class CertStorageService {
   }
 
   _readManifest() {
-    if (!fs.existsSync(this.manifestPath)) {
-      return {};
-    }
+    if (!fs.existsSync(this.manifestPath)) return {};
     try {
       return JSON.parse(fs.readFileSync(this.manifestPath, 'utf8'));
     } catch {
@@ -42,20 +38,17 @@ class CertStorageService {
     fs.writeFileSync(this.manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
   }
 
-  _pemPath(type) {
-    return path.join(this.certsDir, `${type}.pem`);
+  _filePath(type, ext = 'pem') {
+    return path.join(this.certsDir, `${type}.${ext}`);
   }
 
-  /**
-   * Сохраняет загруженный .cer и обновляет манифест.
-   */
   saveCertificate(type, buffer, originalName) {
-    if (!CERT_TYPES[type]) {
+    if (!CERT_TYPES[type] || type === 'mtls') {
       throw new Error(`Неизвестный тип сертификата: ${type}`);
     }
 
     const pem = parseCertificateFile(buffer);
-    fs.writeFileSync(this._pemPath(type), pem, 'utf8');
+    fs.writeFileSync(this._filePath(type, 'pem'), pem, 'utf8');
 
     const manifest = this._readManifest();
     manifest[type] = {
@@ -69,19 +62,49 @@ class CertStorageService {
     return manifest[type];
   }
 
-  /** Пути к загруженным PEM-файлам для https-агента */
+  savePfxContainer(buffer, originalName, passphrase = '') {
+    if (!/\.(pfx|p12)$/i.test(originalName)) {
+      throw new Error('Контейнер mTLS должен быть в формате .pfx или .p12');
+    }
+
+    fs.writeFileSync(this._filePath('mtls', 'pfx'), buffer);
+
+    const manifest = this._readManifest();
+    manifest.mtls = {
+      originalName,
+      label: CERT_TYPES.mtls,
+      uploadedAt: new Date().toISOString(),
+      hasPassphrase: Boolean(passphrase),
+      passphrase: passphrase || '',
+    };
+    this._writeManifest(manifest);
+
+    logger.info('Контейнер mTLS сохранён', { originalName });
+    return manifest.mtls;
+  }
+
+  getMtlsMeta() {
+    return this._readManifest().mtls ?? null;
+  }
+
   getLoadedPaths() {
     const result = {};
     for (const type of Object.keys(CERT_TYPES)) {
-      const pemPath = this._pemPath(type);
-      if (fs.existsSync(pemPath)) {
-        result[type] = pemPath;
+      if (type === 'mtls') {
+        const pfx = this._filePath('mtls', 'pfx');
+        if (fs.existsSync(pfx)) result.mtls = pfx;
+        continue;
       }
+      const pem = this._filePath(type, 'pem');
+      if (fs.existsSync(pem)) result[type] = pem;
     }
     return result;
   }
 
-  /** Статус всех типов сертификатов для API */
+  isMtlsReady() {
+    return Boolean(this.getLoadedPaths().mtls);
+  }
+
   getStatus() {
     const manifest = this._readManifest();
     return Object.entries(CERT_TYPES).map(([type, label]) => ({
@@ -90,6 +113,7 @@ class CertStorageService {
       loaded: Boolean(manifest[type]),
       originalName: manifest[type]?.originalName ?? null,
       uploadedAt: manifest[type]?.uploadedAt ?? null,
+      hasPassphrase: manifest[type]?.hasPassphrase ?? null,
     }));
   }
 }

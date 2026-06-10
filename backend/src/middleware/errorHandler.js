@@ -47,6 +47,12 @@ function errorHandler(err, req, res, _next) {
     payload.status = 0;
   }
 
+  if (err.code === 'NOT_READY') {
+    payload.message = err.message;
+    payload.status = 503;
+    payload.readiness = err.readiness ?? null;
+  }
+
   if (err.code === 'EPROTO' || err.code === 'ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE') {
     payload.message =
       'Ошибка TLS/SSL при подключении к НБКИ. Проверьте URL, CA-сертификат и клиентский сертификат (mTLS). ' +

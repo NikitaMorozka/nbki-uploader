@@ -9,15 +9,15 @@ const config = {
   dataDir: process.env.DATA_DIR || './data',
   lastUploadedFileName: process.env.LAST_UPLOADED_FILE || 'last-uploaded-file.txt',
   requestTimeoutMs: parseInt(process.env.REQUEST_TIMEOUT_MS || '120000', 10),
-  /** Количество квитанций, доступных в API (легко расширяется) */
   ticketCount: parseInt(process.env.TICKET_COUNT || '2', 10),
-  /** TLS/mTLS к НБКИ */
   caCertPath: process.env.NBKI_CA_CERT || '',
-  clientCertPath: process.env.NBKI_CLIENT_CERT || '',
-  clientKeyPath: process.env.NBKI_CLIENT_KEY || '',
   clientPfxPath: process.env.NBKI_CLIENT_PFX || '',
   clientPfxPassphrase: process.env.NBKI_CLIENT_PFX_PASSPHRASE || '',
   tlsRejectUnauthorized: process.env.NBKI_TLS_REJECT_UNAUTHORIZED !== 'false',
+  nbkiCurlBin: process.env.NBKI_CURL_BIN || '/opt/cprocsp/bin/curl',
+  csptestBin: process.env.NBKI_CSPTEST_BIN || '/opt/cprocsp/bin/csptest',
+  /** Контейнер КриптоПро на хосте, например \\.\HDIMAGE\testbank2025 */
+  cspContainer: process.env.NBKI_CSP_CONTAINER || '',
 };
 
 module.exports = config;

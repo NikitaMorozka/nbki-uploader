@@ -69,10 +69,24 @@ export async function getCertificates() {
   return data;
 }
 
-export async function uploadCertificate(type, file) {
+export async function getReadiness() {
+  try {
+    const { data } = await api.get('/readiness');
+    return data;
+  } catch (error) {
+    if (error.response?.data?.checks) return error.response.data;
+    throw error;
+  }
+}
+
+export async function uploadCertificate(type, file, passphrase = '') {
   const formData = new FormData();
   formData.append('file', file);
-  const { data } = await api.post(`/certificates/${type}`, formData, {
+  if (type === 'mtls' && passphrase) {
+    formData.append('passphrase', passphrase);
+  }
+  const url = type === 'mtls' ? '/certificates/mtls' : `/certificates/${type}`;
+  const { data } = await api.post(url, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return data;
