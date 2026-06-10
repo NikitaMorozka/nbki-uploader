@@ -12,8 +12,10 @@ services:
       - DATA_DIR=/app/data
     volumes:
       - backend-data:/app/data
-      # Раскомментируйте, если КриптоПро CSP установлен на хосте:
-      # - /opt/cprocsp:/opt/cprocsp:ro
+      # КриптоПро CSP с хоста Ubuntu (обязательно установить на ВМ до запуска)
+      - /opt/cprocsp:/opt/cprocsp:ro
+      - /etc/opt/cprocsp:/etc/opt/cprocsp:ro
+      - /var/opt/cprocsp:/var/opt/cprocsp
     networks:
       - nbki-net
     healthcheck:

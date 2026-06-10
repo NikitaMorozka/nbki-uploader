@@ -7,6 +7,7 @@ import {
   Typography,
   Chip,
   CircularProgress,
+  Alert,
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import SendIcon from '@mui/icons-material/Send';
@@ -18,6 +19,7 @@ export default function UploadSection({
   isUploading,
   lastUploadedFile,
   uploadSuccess,
+  ready,
 }) {
   const inputRef = useRef(null);
 
@@ -28,11 +30,18 @@ export default function UploadSection({
           Отправка файла в НБКИ
         </Typography>
 
+        {!ready && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Отправка заблокирована до загрузки сертификатов и настройки КриптоПро CSP на сервере.
+          </Alert>
+        )}
+
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center', mb: 2 }}>
           <input
             ref={inputRef}
             type="file"
             hidden
+            accept=".zip,.p7m,.p7s,.enc"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) onFileSelect(file);
@@ -42,6 +51,7 @@ export default function UploadSection({
             variant="outlined"
             startIcon={<CloudUploadIcon />}
             onClick={() => inputRef.current?.click()}
+            disabled={!ready}
           >
             Выбрать файл
           </Button>
@@ -54,7 +64,7 @@ export default function UploadSection({
             variant="contained"
             startIcon={isUploading ? <CircularProgress size={18} color="inherit" /> : <SendIcon />}
             onClick={onUpload}
-            disabled={!selectedFile || isUploading}
+            disabled={!ready || !selectedFile || isUploading}
           >
             Отправка в БКИ
           </Button>
@@ -66,8 +76,7 @@ export default function UploadSection({
 
         {lastUploadedFile && (
           <Typography variant="body2" color="text.secondary">
-            Последний отправленный файл:{' '}
-            <strong>{lastUploadedFile}</strong>
+            Последний отправленный файл: <strong>{lastUploadedFile}</strong>
           </Typography>
         )}
       </CardContent>

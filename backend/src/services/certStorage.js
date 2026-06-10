@@ -8,14 +8,9 @@ const CERT_TYPES = {
   ca: 'CA НБКИ',
   sign: 'Сертификат подписи (testbank2025)',
   encrypt: 'Сертификат шифрования (СГКО тест 2025)',
-  mtls: 'Контейнер mTLS testbank2025',
+  mtls: 'Контейнер mTLS (testbank2025)',
 };
 
-const PFX_EXTENSIONS = /\.(pfx|p12)$/i;
-
-/**
- * Хранение сертификатов, загруженных через WEB-интерфейс.
- */
 class CertStorageService {
   constructor() {
     this.certsDir = path.join(config.dataDir, 'certs');
@@ -31,9 +26,7 @@ class CertStorageService {
   }
 
   _readManifest() {
-    if (!fs.existsSync(this.manifestPath)) {
-      return {};
-    }
+    if (!fs.existsSync(this.manifestPath)) return {};
     try {
       return JSON.parse(fs.readFileSync(this.manifestPath, 'utf8'));
     } catch {
@@ -49,9 +42,6 @@ class CertStorageService {
     return path.join(this.certsDir, `${type}.${ext}`);
   }
 
-  /**
-   * Сохраняет загруженный .cer и обновляет манифест.
-   */
   saveCertificate(type, buffer, originalName) {
     if (!CERT_TYPES[type] || type === 'mtls') {
       throw new Error(`Неизвестный тип сертификата: ${type}`);
@@ -72,11 +62,8 @@ class CertStorageService {
     return manifest[type];
   }
 
-  /**
-   * Сохраняет контейнер .pfx/.p12 для mTLS (сертификат + приватный ключ).
-   */
   savePfxContainer(buffer, originalName, passphrase = '') {
-    if (!PFX_EXTENSIONS.test(originalName)) {
+    if (!/\.(pfx|p12)$/i.test(originalName)) {
       throw new Error('Контейнер mTLS должен быть в формате .pfx или .p12');
     }
 
@@ -100,17 +87,16 @@ class CertStorageService {
     return this._readManifest().mtls ?? null;
   }
 
-  /** Пути к загруженным файлам для TLS */
   getLoadedPaths() {
     const result = {};
     for (const type of Object.keys(CERT_TYPES)) {
       if (type === 'mtls') {
-        const pfxPath = this._filePath('mtls', 'pfx');
-        if (fs.existsSync(pfxPath)) result.mtls = pfxPath;
+        const pfx = this._filePath('mtls', 'pfx');
+        if (fs.existsSync(pfx)) result.mtls = pfx;
         continue;
       }
-      const pemPath = this._filePath(type, 'pem');
-      if (fs.existsSync(pemPath)) result[type] = pemPath;
+      const pem = this._filePath(type, 'pem');
+      if (fs.existsSync(pem)) result[type] = pem;
     }
     return result;
   }
@@ -119,7 +105,6 @@ class CertStorageService {
     return Boolean(this.getLoadedPaths().mtls);
   }
 
-  /** Статус всех типов для API */
   getStatus() {
     const manifest = this._readManifest();
     return Object.entries(CERT_TYPES).map(([type, label]) => ({

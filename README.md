@@ -4,6 +4,11 @@ WEB-приложение для отправки файлов в НБКИ и п�
 
 **Стек:** React + Material UI + TanStack Query | Node.js + Express + Winston
 
+> **Развёртывание на Ubuntu + Docker:** [DEPLOY.md](./DEPLOY.md)  
+> **Архитектура промышленного решения:** [README-ARCHITECTURE.md](./README-ARCHITECTURE.md)
+
+Приложение **запускается сразу**, но **ждёт корректные сертификаты** — отправка в НБКИ разблокируется только при `ready: true` (КриптоПро curl + mTLS + CA).
+
 ---
 
 ## Возможности
@@ -39,8 +44,9 @@ nbki-uploader/
 | POST | `/api/upload` | Отправка файла в НБКИ |
 | GET | `/api/ticket/:number` | Получение квитанции (1, 2, …) |
 | GET | `/api/last-file` | Имя последнего отправленного файла |
+| GET | `/api/readiness` | Готовность к отправке в НБКИ |
 | GET | `/api/certificates` | Статус загруженных сертификатов |
-| POST | `/api/certificates/mtls` | Загрузка контейнера `.pfx` / `.p12` (testbank2025) |
+| POST | `/api/certificates/mtls` | Загрузка контейнера `.pfx` / `.p12` |
 | POST | `/api/certificates/:type` | Загрузка сертификата `.cer` (`ca`, `sign`, `encrypt`) |
 | GET | `/api/config` | Публичная конфигурация frontend |
 | GET | `/health` | Проверка состояния backend |
