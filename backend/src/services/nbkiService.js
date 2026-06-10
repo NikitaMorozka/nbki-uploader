@@ -3,6 +3,7 @@ const FormData = require('form-data');
 const fs = require('fs');
 const config = require('../config');
 const logger = require('../logger');
+const { buildHttpsAgent } = require('../httpsAgent');
 const { buildTicketFilenames } = require('../utils/filename');
 
 const httpClient = axios.create({
@@ -10,6 +11,7 @@ const httpClient = axios.create({
   maxContentLength: Infinity,
   maxBodyLength: Infinity,
   validateStatus: () => true,
+  httpsAgent: buildHttpsAgent(),
 });
 
 /**

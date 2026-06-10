@@ -90,9 +90,10 @@ Frontend будет доступен на `http://localhost:5173` (прокси 
 ## Развёртывание в DMZ банка
 
 1. Настройте `.env` с актуальными URL НБКИ.
-2. Убедитесь, что сервер в DMZ имеет сетевой доступ к `reports.demo.nbki.ru` (или production URL).
-3. Запустите через Docker Compose — Nginx выступает единой точкой входа.
-4. При необходимости настройте TLS на внешнем Nginx/Apache перед контейнером.
+2. Убедитесь, что сервер в DMZ имеет сетевой доступ к `icrs.demo.nbki.ru` (простая HTTPS-загрузка) или `reports.demo.nbki.ru` (API с ГОСТ и mTLS).
+3. Для mTLS положите сертификаты в `./certs/` и настройте переменные `NBKI_CLIENT_CERT`, `NBKI_CLIENT_KEY`, `NBKI_CA_CERT` в `.env`.
+4. Запустите через Docker Compose — Nginx выступает единой точкой входа.
+5. При необходимости настройте TLS на внешнем Nginx/Apache перед контейнером.
 
 ### Прокси через внешний Nginx
 
@@ -129,7 +130,28 @@ TICKET_COUNT=3
 
 ---
 
-## Переход на БД
+## Подключение к НБКИ (TLS/mTLS)
+
+Ошибка `SSL alert handshake failure` обычно означает неверный URL или отсутствие клиентского сертификата.
+
+| Режим | URL | Сертификаты |
+|-------|-----|-------------|
+| Простая HTTPS-загрузка GUTDF 7.0 | `https://icrs.demo.nbki.ru/inout/uploadGUTDF.html` | Не требуются (может понадобиться `NBKI_CA_CERT`) |
+| API с ГОСТ и mTLS | `https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi` | testbank2025 (подпись), СГКО тест 2025 (шифрование) |
+
+Пример `.env` для mTLS:
+
+```env
+NBKI_BASE_URL=https://reports.demo.nbki.ru
+NBKI_UPLOAD_PATH=/inout/cgi-bin/uploadvb.cgi
+NBKI_CA_CERT=/app/certs/nbki-ca.pem
+NBKI_CLIENT_CERT=/app/certs/testbank2025.pem
+NBKI_CLIENT_KEY=/app/certs/testbank2025.key
+```
+
+> **Важно:** endpoint `reports.demo.nbki.ru` с ГОСТ-алгоритмами может потребовать Node.js, собранный с поддержкой ГОСТ (CryptoPro CSP / российский OpenSSL). Стандартный Node.js в Docker поддерживает mTLS, но не ГОСТ-шифры.
+
+---
 
 Модуль `backend/src/services/fileStorage.js` реализует абстракцию хранилища. Для перехода на БД достаточно заменить методы `saveLastUploadedFile` и `getLastUploadedFile` на запросы к СУБД, не меняя маршруты и frontend.
 

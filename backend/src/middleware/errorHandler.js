@@ -45,6 +45,21 @@ function errorHandler(err, req, res, _next) {
     payload.status = 0;
   }
 
+  if (err.code === 'EPROTO' || err.code === 'ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE') {
+    payload.message =
+      'Ошибка TLS/SSL при подключении к НБКИ. Проверьте URL, CA-сертификат и клиентский сертификат (mTLS). ' +
+      'Для простой HTTPS-загрузки используйте icrs.demo.nbki.ru; для API с ГОСТ и двухсторонней аутентификацией — ' +
+      'reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi с сертификатами testbank2025.';
+    payload.status = 0;
+  }
+
+  if (err.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || err.code === 'SELF_SIGNED_CERT_IN_CHAIN') {
+    payload.message =
+      'Сервер НБКИ использует сертификат, не доверенный системой. Укажите NBKI_CA_CERT или ' +
+      'временно NBKI_TLS_REJECT_UNAUTHORIZED=false для тестовой среды.';
+    payload.status = 0;
+  }
+
   res.status(status >= 100 && status < 600 ? status : 500).json(payload);
 }
 
