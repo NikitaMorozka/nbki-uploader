@@ -5,6 +5,7 @@ const path = require('path');
 const config = require('../config');
 const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
+const submissionStorage = require('../services/submissionStorage');
 const certStorage = require('../services/certStorage');
 const nbkiService = require('../services/nbkiService');
 const { getReadiness } = require('../services/cryptoReadiness');
@@ -63,22 +64,23 @@ router.post('/upload', (req, res, next) => {
     const originalName = req.file.originalname;
     const result = await nbkiService.uploadFile(tempPath, originalName);
 
-    if (result.status >= 200 && result.status < 300) {
-      fileStorage.saveLastUploadedFile(originalName);
+    if (result.nbkiSuccess) {
+      fileStorage.saveLastUploadedFile(result.uploadedFilename || originalName);
     }
 
-    logger.info('Результат отправки файла', { filename: originalName, status: result.status });
+    logger.info('Результат отправки файла', {
+      filename: originalName,
+      nbkiSuccess: result.nbkiSuccess,
+      httpStatus: result.status,
+    });
 
     res.json({
-      success: result.status >= 200 && result.status < 300,
+      success: result.nbkiSuccess,
       status: result.status,
       statusText: result.statusText,
-      message:
-        result.status >= 200 && result.status < 300
-          ? 'Файл успешно отправлен в НБКИ'
-          : 'Ошибка при отправке файла в НБКИ',
+      message: result.message,
       body: result.body,
-      filename: originalName,
+      filename: result.uploadedFilename || originalName,
     });
   } catch (err) {
     next(err);
@@ -123,15 +125,20 @@ router.get('/ticket/:number', async (req, res, next) => {
       message:
         result.status === 200
           ? `Квитанция ${ticketNumber} успешно получена`
-          : `Ошибка получения квитанции ${ticketNumber}`,
+          : result.notReady
+            ? `Извещение ${ticketNumber} ещё не готово (HTTP 404). Повторите позже.`
+            : `Ошибка получения квитанции ${ticketNumber}`,
       body: result.isBinary ? null : result.body,
       ticketNumber,
       filename: lastFile,
+      acceptanceStatusOK: result.acceptanceStatusOK ?? null,
+      usedFallback: result.usedFallback ?? false,
+      notReady: result.notReady ?? false,
+      submission: submissionStorage.getState(),
     };
 
     if (result.isBinary && result.status === 200) {
-      const { primary } = require('../utils/filename').buildTicketFilenames(lastFile, ticketNumber);
-      responsePayload.downloadFilename = primary;
+      responsePayload.downloadFilename = result.downloadFilename;
       responsePayload.fileData = result.body;
       responsePayload.contentType = result.headers['content-type'] || 'application/octet-stream';
     }
@@ -147,6 +154,18 @@ router.get('/last-file', (_req, res) => {
     success: true,
     filename: fileStorage.getLastUploadedFile(),
     ticketCount: config.ticketCount,
+    submission: submissionStorage.getState(),
+  });
+});
+
+router.get('/submission', (_req, res) => {
+  res.json({
+    success: true,
+    submission: submissionStorage.getState(),
+    pollIntervals: {
+      ticket1Ms: config.ticket1PollIntervalMs,
+      ticket2Ms: config.ticket2PollIntervalMs,
+    },
   });
 });
 
@@ -156,6 +175,10 @@ router.get('/config', (_req, res) => {
     ticketCount: config.ticketCount,
     maxFileSizeMb: config.maxFileSizeMb,
     nbkiBaseUrl: config.nbkiBaseUrl,
+    nbkiUploadPath: config.nbkiUploadPath,
+    nbkiUploadPathnm: config.nbkiUploadPathnm,
+    ticket1PollIntervalMs: config.ticket1PollIntervalMs,
+    ticket2PollIntervalMs: config.ticket2PollIntervalMs,
     ready: readiness.ready,
   });
 });

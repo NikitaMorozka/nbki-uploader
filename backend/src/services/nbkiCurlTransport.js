@@ -36,13 +36,11 @@ function runCurl(method, url, options = {}) {
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nbki-curl-'));
   const bodyFile = path.join(tmpDir, 'body.bin');
-  const headersFile = path.join(tmpDir, 'headers.txt');
 
   const args = [
     '-sS',
     '-X', method,
     '-o', bodyFile,
-    '-D', headersFile,
     '-w', '%{http_code}',
     '--max-time', String(Math.max(30, Math.floor(config.requestTimeoutMs / 1000))),
     '--cert', buildCertArg(),
@@ -55,9 +53,16 @@ function runCurl(method, url, options = {}) {
   if (!config.tlsRejectUnauthorized) {
     args.push('--insecure');
   }
+
   if (options.formFile) {
     args.push('-F', `file=@${options.formFile};filename=${options.formFilename}`);
   }
+  if (options.formFields) {
+    for (const [key, value] of Object.entries(options.formFields)) {
+      args.push('-F', `${key}=${value}`);
+    }
+  }
+
   args.push(url);
 
   logger.info('Запрос к НБКИ (CryptoPro curl)', { method, url, curl: curl.bin });
@@ -86,8 +91,9 @@ function runCurl(method, url, options = {}) {
     return {
       status,
       statusText: status === 200 ? 'OK' : `HTTP ${status}`,
-      headers: { 'content-type': 'application/octet-stream' },
+      headers: { 'content-type': isBinary ? 'application/octet-stream' : 'text/plain' },
       body,
+      bodyBuffer: isBinary ? bodyBuffer : null,
       isBinary: isBinary && status === 200,
     };
   } finally {
@@ -97,6 +103,6 @@ function runCurl(method, url, options = {}) {
 
 module.exports = {
   curlGet: (url) => runCurl('GET', url, { responseType: 'arraybuffer' }),
-  curlPostFile: (url, filePath, filename) =>
-    runCurl('POST', url, { formFile: filePath, formFilename: filename }),
+  curlPostFile: (url, filePath, filename, formFields = {}) =>
+    runCurl('POST', url, { formFile: filePath, formFilename: filename, formFields }),
 };

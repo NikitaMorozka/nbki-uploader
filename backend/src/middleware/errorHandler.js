@@ -47,6 +47,12 @@ function errorHandler(err, req, res, _next) {
     payload.status = 0;
   }
 
+  if (err.code === 'POLL_RATE_LIMIT') {
+    payload.message = err.message;
+    payload.status = 429;
+    payload.retryAfterSec = err.retryAfterSec ?? null;
+  }
+
   if (err.code === 'NOT_READY') {
     payload.message = err.message;
     payload.status = 503;

@@ -139,10 +139,20 @@ export default function App() {
               fileData: data.fileData,
               downloadFilename: data.downloadFilename,
               contentType: data.contentType,
+              acceptanceStatusOK: data.acceptanceStatusOK,
+              usedFallback: data.usedFallback,
             },
           }));
+          queryClient.invalidateQueries({ queryKey: ['last-file'] });
           addLog('success', `Квитанция ${ticketNumber} получена`);
           showNotification(data.message, 'success');
+        } else if (data.notReady) {
+          setTicketStates((prev) => ({
+            ...prev,
+            [ticketNumber]: { loading: false, notReady: true },
+          }));
+          addLog('info', `Квитанция ${ticketNumber}: ещё не готова (404)`);
+          showNotification(data.message, 'warning');
         } else {
           const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
           setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: false, error: err } }));
@@ -156,7 +166,7 @@ export default function App() {
         showNotification(err.message, 'error');
       }
     },
-    [addLog]
+    [addLog, queryClient]
   );
 
   const handleDownload = (ticketNumber) => {
@@ -202,6 +212,11 @@ export default function App() {
             ticketCount={ticketCount}
             enabled={ticketsEnabled}
             ticketStates={ticketStates}
+            submission={lastFileData?.submission}
+            pollIntervals={{
+              ticket1Ms: config?.ticket1PollIntervalMs,
+              ticket2Ms: config?.ticket2PollIntervalMs,
+            }}
             onFetchTicket={handleFetchTicket}
             onDownload={handleDownload}
           />

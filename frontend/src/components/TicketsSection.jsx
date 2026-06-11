@@ -7,27 +7,39 @@ import {
   Chip,
   CircularProgress,
   Stack,
+  Alert,
 } from '@mui/material';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
+import InfoIcon from '@mui/icons-material/Info';
 
 function TicketStatus({ status }) {
   if (!status) return null;
-
-  if (status.loading) {
-    return <Chip icon={<HourglassEmptyIcon />} label="Загрузка…" size="small" />;
-  }
+  if (status.loading) return <Chip icon={<HourglassEmptyIcon />} label="Загрузка…" size="small" />;
   if (status.success) {
-    return <Chip icon={<CheckCircleIcon />} label="Получено" color="success" size="small" />;
+    return (
+      <Stack direction="row" spacing={1} flexWrap="wrap">
+        <Chip icon={<CheckCircleIcon />} label="Получено" color="success" size="small" />
+        {status.acceptanceStatusOK && (
+          <Chip label="acceptanceStatusOK" color="success" variant="outlined" size="small" />
+        )}
+        {status.usedFallback && (
+          <Chip label="fallback URL" size="small" variant="outlined" />
+        )}
+      </Stack>
+    );
+  }
+  if (status.notReady) {
+    return <Chip icon={<InfoIcon />} label="404 — ещё не готово" color="warning" size="small" />;
   }
   if (status.error) {
     return (
       <Chip
         icon={<ErrorIcon />}
-        label={`${status.error.status || ''} ${status.error.message || 'Ошибка'}`}
+        label={status.error.message || 'Ошибка'}
         color="error"
         size="small"
       />
@@ -36,17 +48,18 @@ function TicketStatus({ status }) {
   return null;
 }
 
-/**
- * Блок квитанций. Количество кнопок задаётся через ticketCount — легко расширяется.
- */
 export default function TicketsSection({
   ticketCount,
   enabled,
   ticketStates,
+  submission,
+  pollIntervals,
   onFetchTicket,
   onDownload,
 }) {
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
+  const ticket1 = submission?.tickets?.[1];
+  const ticket2Allowed = ticket1?.downloadedAt && ticket1?.acceptanceStatusOK;
 
   return (
     <Card>
@@ -55,15 +68,31 @@ export default function TicketsSection({
           Получение квитанций
         </Typography>
 
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Квитанция 1: опрос не чаще 1 раза в{' '}
+          {(pollIntervals?.ticket1Ms ?? 60000) / 60000} мин. Квитанция 2: не чаще 1 раза в{' '}
+          {(pollIntervals?.ticket2Ms ?? 300000) / 60000} мин, только после acceptanceStatusOK в
+          квитанции 1.
+        </Alert>
+
         {!enabled && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Сначала отправьте файл в НБКИ
+            Сначала успешно отправьте файл в НБКИ
           </Typography>
         )}
 
         <Stack spacing={2}>
           {tickets.map((num) => {
             const state = ticketStates[num] || {};
+            const stored = submission?.tickets?.[num];
+            const alreadyDownloaded = Boolean(stored?.downloadedAt);
+            const disabledReason =
+              num === 2 && !ticket2Allowed
+                ? !ticket1?.downloadedAt
+                  ? 'Сначала получите квитанцию 1'
+                  : 'Нет acceptanceStatusOK в квитанции 1'
+                : null;
+
             return (
               <Box
                 key={num}
@@ -88,14 +117,21 @@ export default function TicketsSection({
                     )
                   }
                   onClick={() => onFetchTicket(num)}
-                  disabled={!enabled || state.loading}
+                  disabled={!enabled || state.loading || alreadyDownloaded || Boolean(disabledReason)}
+                  title={disabledReason || (alreadyDownloaded ? 'Уже получено' : '')}
                 >
                   Получить квитанцию {num}
                 </Button>
 
                 <TicketStatus status={state} />
 
-                {state.success && state.fileData && (
+                {disabledReason && enabled && (
+                  <Typography variant="caption" color="text.secondary">
+                    {disabledReason}
+                  </Typography>
+                )}
+
+                {(state.success || alreadyDownloaded) && state.fileData && (
                   <Button
                     variant="outlined"
                     size="small"

@@ -103,7 +103,8 @@ nano .env
 ```env
 NGINX_PORT=8080
 NBKI_BASE_URL=https://reports.demo.nbki.ru
-NBKI_UPLOAD_PATH=/inout/uploadGUTDF.html
+NBKI_UPLOAD_PATH=/inout/cgi-bin/uploadvb.cgi
+NBKI_UPLOAD_PATHNM=uploadGUTDF
 NBKI_OUT_PATH=/inout/outGUTDF
 NBKI_CSP_CONTAINER=\\.\HDIMAGE\testbank2025
 NBKI_CURL_BIN=/opt/cprocsp/bin/curl
@@ -172,14 +173,31 @@ curl -s http://localhost:8080/api/readiness | python3 -m json.tool
 
 ## Шаг 7. Отправка файла и получение квитанций
 
-1. Подготовьте файл отчёта (уже подписанный/зашифрованный `.zip.p7m` по регламенту НБКИ).
-2. Нажмите **«Выбрать файл»** → **«Отправка в БКИ»**.
-3. После успеха нажмите **«Получить квитанцию 1»**, затем **«Получить квитанцию 2»**.
-4. Скачайте квитанции на локальный диск.
+### Отправка (API uploadvb.cgi)
 
-Имена квитанций формируются автоматически:
-- `имя_файла_ticket1.zip.p7m` (primary)
-- `имя_файла_ticket1.zip` (fallback при 404)
+Приложение вызывает CryptoPro curl:
+
+```bash
+/opt/cprocsp/bin/curl --insecure \
+  -F "file=@имя.zip.p7m" \
+  -F "pathnm=uploadGUTDF" \
+  -X POST https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi
+```
+
+НБКИ **всегда возвращает HTTP 200** с текстом:
+- успех: `Success` + `successfully uploaded`
+- ошибка: текст вроде `The parameter pathnm is not specified.`
+
+### Квитанции
+
+1. Подготовьте файл `.zip.p7m` (CAdES-T с меткой времени, не старше 24 ч).
+2. Отправьте через WEB → дождитесь `Success` в ответе.
+3. **Квитанция 1** — опрос не чаще **1 раза в минуту**:
+   - primary: `.../outGUTDF/{имя}_ticket1.zip.p7m`
+   - fallback (404): `.../outGUTDF/{имя}_ticket1.zip`
+4. **Квитанция 2** — только если в ticket1 есть **acceptanceStatusOK**, опрос не чаще **1 раза в 5 минут**.
+
+После успешного получения повторный опрос блокируется.
 
 ---
 
@@ -188,13 +206,12 @@ curl -s http://localhost:8080/api/readiness | python3 -m json.tool
 На хосте Ubuntu:
 
 ```bash
-/opt/cprocsp/bin/curl -v \
+/opt/cprocsp/bin/curl --insecure \
   --cert 'cont:\\.\HDIMAGE\testbank2025' \
-  --cacert /path/to/nbki-ca.cer \
-  https://reports.demo.nbki.ru/inout/uploadGUTDF.html
+  -F "file=@test.zip.p7m" \
+  -F "pathnm=uploadGUTDF" \
+  -X POST https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi
 ```
-
-Успех: TLS handshake без `handshake failure`.
 
 ---
 
