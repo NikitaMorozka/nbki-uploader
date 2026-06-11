@@ -1,110 +1,83 @@
-const fs = require('fs');
-const { spawnSync } = require('child_process');
 const config = require('../config');
 const certStorage = require('./certStorage');
-
-const CURL_CANDIDATES = [
-  config.nbkiCurlBin,
-  '/opt/cprocsp/bin/curl',
-  '/opt/cprocsp/sbin/curl',
-].filter(Boolean);
-
-function resolveCurlBin() {
-  for (const bin of CURL_CANDIDATES) {
-    try {
-      const check = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 5000 });
-      if (check.status === 0) {
-        const version = (check.stdout || check.stderr || '').split('\n')[0] || bin;
-        return { bin, version, isCryptoPro: bin.includes('cprocsp') };
-      }
-    } catch {
-      // next
-    }
-  }
-  return null;
-}
-
-function checkCspContainer() {
-  if (!config.cspContainer) return null;
-
-  const csptest = config.csptestBin || '/opt/cprocsp/bin/csptest';
-  if (!fs.existsSync(csptest)) {
-    return { configured: true, found: false, container: config.cspContainer };
-  }
-
-  const result = spawnSync(
-    csptest,
-    ['-keyset', '-enum_cont', '-verifycontext', '-fqcn'],
-    { encoding: 'utf8', timeout: 10000 }
-  );
-  const output = `${result.stdout || ''}${result.stderr || ''}`;
-  const shortName = config.cspContainer.split('\\').pop();
-  const found = output.includes(config.cspContainer) || output.includes(shortName);
-
-  return { configured: true, found, container: config.cspContainer };
-}
+const { scanCertDir } = require('./certCatalog');
+const {
+  resolveCurlBin,
+  getProvisionSummary,
+} = require('./cryptoProvision');
 
 /**
- * Проверяет готовность к отправке в НБКИ.
- * Блокирует upload/ticket до выполнения всех обязательных условий.
+ * Проверяет готовность к отправке в НБКИ (п. 6.3 требований НБКИ).
  */
 function getReadiness() {
-  const paths = certStorage.getLoadedPaths();
-  const mtlsMeta = certStorage.getMtlsMeta();
-  const curl = resolveCurlBin();
-  const container = checkCspContainer();
+  const summary = getProvisionSummary();
+  const { curl, client, ca, csp } = summary;
+  const catalog = scanCertDir();
 
-  const hasCa = Boolean(paths.ca || config.caCertPath);
-  const hasMtlsPfx = Boolean(paths.mtls || (config.clientPfxPath && fs.existsSync(config.clientPfxPath)));
-  const hasHostContainer = Boolean(container?.found);
-  const hasMtls = hasMtlsPfx || hasHostContainer;
   const hasCryptoProCurl = Boolean(curl?.isCryptoPro);
+  const hasClientAuth = client.source === 'csp-container' || Boolean(client.pfxPath);
+  const hasCa = Boolean(ca.path) || !config.tlsRejectUnauthorized;
 
   const checks = [
     {
       id: 'cryptopro_curl',
-      label: 'CryptoPro curl',
+      label: 'CryptoPro curl (ГОСТ HTTPS)',
       required: true,
       ok: hasCryptoProCurl,
       message: hasCryptoProCurl
         ? `Найден: ${curl.bin}`
-        : 'Установите КриптоПро CSP на хост Ubuntu и смонтируйте /opt/cprocsp в контейнер',
+        : `Установите КриптоПро CSP (${config.cprocspBinDir})`,
     },
     {
-      id: 'mtls',
-      label: 'Клиентский сертификат (mTLS)',
+      id: 'client_auth',
+      label: '2-сторонняя аутентификация (клиентский сертификат)',
       required: true,
-      ok: hasMtls,
-      message: hasMtls
-        ? hasHostContainer
-          ? `Контейнер CSP: ${config.cspContainer}`
-          : `PFX: ${mtlsMeta?.originalName || config.clientPfxPath}`
-        : 'Загрузите .pfx через WEB или укажите NBKI_CSP_CONTAINER в .env',
+      ok: hasClientAuth,
+      message: hasClientAuth
+        ? client.label
+        : client.error || 'Запустите scripts/setup-certs-linux.sh',
     },
     {
       id: 'ca',
-      label: 'CA НБКИ',
+      label: 'Доверие к серверу НБКИ',
       required: !config.tlsRejectUnauthorized,
-      ok: hasCa || !config.tlsRejectUnauthorized,
-      message: hasCa
-        ? 'CA-сертификат загружен'
+      ok: hasCa,
+      message: ca.path
+        ? ca.source === 'cert-dir'
+          ? `CA (cert/): ${ca.path.split('/').pop()}`
+          : ca.source === 'web'
+            ? 'CA загружен через WEB'
+            : `CA: ${ca.path}`
         : config.tlsRejectUnauthorized
-          ? 'Загрузите CA .cer через WEB-интерфейс'
+          ? 'Положите demoserver*.cer в cert/ или запустите setup-certs-linux.sh'
           : 'Проверка CA отключена (NBKI_TLS_REJECT_UNAUTHORIZED=false)',
     },
     {
-      id: 'sign_cer',
-      label: 'Сертификат подписи (.cer)',
+      id: 'cert_bundle',
+      label: 'Комплект сертификатов в cert/',
       required: false,
-      ok: Boolean(paths.sign),
-      message: paths.sign ? 'Загружен' : 'Опционально — для справки, если файл .p7m уже подписан',
+      ok: catalog.roles.rootBundle?.found && catalog.roles.serverCa?.found,
+      message: catalog.roles.rootBundle?.found && catalog.roles.serverCa?.found
+        ? `Найдено файлов: ${catalog.files.length}`
+        : 'Проверьте cryptopropub*.p7b и demoserver*.cer в папке cert/',
+    },
+    {
+      id: 'sign_cer',
+      label: 'Сертификат подписи (для .p7m на ПК)',
+      required: false,
+      ok: Boolean(certStorage.getLoadedPaths().sign) || catalog.roles.clientCert?.found,
+      message: catalog.roles.clientCert?.found
+        ? `cert/: ${catalog.roles.clientCert.name}`
+        : 'testbank*.cer в cert/ — для подписи отчёта на рабочем ПК',
     },
     {
       id: 'encrypt_cer',
-      label: 'Сертификат шифрования СГКО (.cer)',
+      label: 'Сертификат шифрования СГКО',
       required: false,
-      ok: Boolean(paths.encrypt),
-      message: paths.encrypt ? 'Загружен' : 'Опционально — для справки, если файл уже зашифрован',
+      ok: Boolean(certStorage.getLoadedPaths().encrypt) || catalog.roles.encryptCert?.found,
+      message: catalog.roles.encryptCert?.found
+        ? `cert/: ${catalog.roles.encryptCert.name}`
+        : 'Опционально — для шифрования отчёта на рабочем ПК',
     },
   ];
 
@@ -118,6 +91,16 @@ function getReadiness() {
     transport: ready ? 'curl-cryptopro' : 'none',
     curl: curl ? { bin: curl.bin, version: curl.version } : null,
     nbkiUrl: `${config.nbkiBaseUrl}${config.nbkiUploadPath}`,
+    crypto: {
+      clientSource: client.source,
+      clientAuto: client.auto ?? false,
+      caSource: ca.source,
+      certsDir: config.certsDir,
+      cprocspBinDir: config.cprocspBinDir,
+      cspContainers: csp.available,
+      cspContainer: csp.container,
+      catalog,
+    },
   };
 }
 

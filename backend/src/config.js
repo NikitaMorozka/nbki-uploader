@@ -20,10 +20,20 @@ const config = {
   clientPfxPath: process.env.NBKI_CLIENT_PFX || '',
   clientPfxPassphrase: process.env.NBKI_CLIENT_PFX_PASSPHRASE || '',
   tlsRejectUnauthorized: process.env.NBKI_TLS_REJECT_UNAUTHORIZED !== 'false',
-  nbkiCurlBin: process.env.NBKI_CURL_BIN || '/opt/cprocsp/bin/curl',
-  csptestBin: process.env.NBKI_CSPTEST_BIN || '/opt/cprocsp/bin/csptest',
-  /** Контейнер КриптоПро на хосте, например \\.\HDIMAGE\testbank2025 */
+  /** Каталог бинарников КриптоПро (приоритетный) */
+  cprocspBinDir: process.env.NBKI_CPROCSP_BIN_DIR || '/opt/cprocsp/bin/amd64',
+  nbkiCurlBin: process.env.NBKI_CURL_BIN || '',
+  csptestBin: process.env.NBKI_CSPTEST_BIN || '',
+  /** Комплект сертификатов НБКИ (монтируется из ./cert) */
+  certsDir: process.env.NBKI_CERTS_DIR || '/app/cert',
+  /** Пароль PFX / контейнера (или файл cert/container.pass) */
+  containerPassphrase: process.env.NBKI_CONTAINER_PASSPHRASE || '',
+  /** Контейнер КриптоПро — если пусто, ищется автоматически через csptest */
   cspContainer: process.env.NBKI_CSP_CONTAINER || '',
+  /** Автовыбор контейнера CSP (по умолчанию включён) */
+  cspContainerAuto: process.env.NBKI_CSP_CONTAINER_AUTO !== 'false',
+  /** Подстрока/regex для выбора контейнера при нескольких (опционально) */
+  cspContainerMatch: process.env.NBKI_CSP_CONTAINER_MATCH || '',
 };
 
 module.exports = config;

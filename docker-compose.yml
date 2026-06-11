@@ -16,6 +16,8 @@ services:
       - /opt/cprocsp:/opt/cprocsp:ro
       - /etc/opt/cprocsp:/etc/opt/cprocsp:ro
       - /var/opt/cprocsp:/var/opt/cprocsp
+      # Комплект сертификатов НБКИ из репозитория
+      - ./cert:/app/cert:ro
     networks:
       - nbki-net
     healthcheck:

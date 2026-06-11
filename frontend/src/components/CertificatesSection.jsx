@@ -11,27 +11,83 @@ import {
   Alert,
   TextField,
   Divider,
+  Collapse,
+  List,
+  ListItem,
+  ListItemIcon,
+  ListItemText,
 } from '@mui/material';
 import SecurityIcon from '@mui/icons-material/Security';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import ErrorIcon from '@mui/icons-material/Error';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 
-const CER_FIELDS = [
-  { type: 'ca', label: 'CA НБКИ', hint: 'Обязательно — доверие к серверу reports.demo.nbki.ru', required: true },
-  { type: 'sign', label: 'Подпись testbank2025 (.cer)', hint: 'Публичный сертификат подписи', required: false },
-  { type: 'encrypt', label: 'СГКО тест 2025 (.cer)', hint: 'Публичный сертификат шифрования НБКИ', required: false },
-];
+function CertBundleStatus({ catalog }) {
+  if (!catalog?.roles) return null;
+
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Typography variant="subtitle2" gutterBottom>
+        Комплект в {catalog.dir || 'cert/'}
+      </Typography>
+      <List dense disablePadding>
+        {Object.values(catalog.roles).map((role) => (
+          <ListItem key={role.label} disableGutters sx={{ py: 0.25 }}>
+            <ListItemIcon sx={{ minWidth: 32 }}>
+              {role.found ? (
+                <CheckCircleIcon color="success" fontSize="small" />
+              ) : (
+                <ErrorIcon color={role.required ? 'error' : 'disabled'} fontSize="small" />
+              )}
+            </ListItemIcon>
+            <ListItemText
+              primary={role.found ? role.name : role.label}
+              secondary={role.found ? role.label : 'не найден'}
+              primaryTypographyProps={{ variant: 'body2' }}
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </ListItem>
+        ))}
+      </List>
+    </Box>
+  );
+}
+
+function SetupHint({ readiness }) {
+  const crypto = readiness?.crypto;
+  const ready = readiness?.ready;
+
+  return (
+    <Alert severity={ready ? 'success' : 'info'} icon={<FolderOpenIcon />} sx={{ mb: 2 }}>
+      <Typography variant="subtitle2" gutterBottom>
+        {ready ? 'Сертификаты настроены' : 'Настройка на сервере (один раз)'}
+      </Typography>
+      <Typography variant="body2" component="div">
+        1. Положите комплект НБКИ в папку <strong>cert/</strong> репозитория (уже есть .cer и .p7b).
+        <br />
+        2. На Ubuntu-хосте выполните:
+        <Box component="pre" sx={{ bgcolor: 'action.hover', p: 1, borderRadius: 1, fontSize: '0.8rem', mt: 1 }}>
+          {`sudo ./scripts/setup-certs-linux.sh\ndocker compose up -d`}
+        </Box>
+        3. Подробная инструкция: <strong>cert/CERT-SETUP.md</strong>
+      </Typography>
+      {crypto?.clientSource === 'csp-container' && (
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          Клиентский ключ: {readiness?.checks?.find((c) => c.id === 'client_auth')?.message}
+        </Typography>
+      )}
+    </Alert>
+  );
+}
 
 function CerRow({ field, certInfo, onUpload, isUploading }) {
   const inputRef = useRef(null);
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', py: 1.5 }}>
       <Box sx={{ flex: '1 1 220px' }}>
-        <Typography variant="subtitle2">
-          {field.label}
-          {field.required && ' *'}
-        </Typography>
+        <Typography variant="subtitle2">{field.label}</Typography>
         <Typography variant="caption" color="text.secondary">{field.hint}</Typography>
         {certInfo?.loaded && (
           <Typography variant="body2" noWrap title={certInfo.originalName}>
@@ -61,43 +117,30 @@ function CerRow({ field, certInfo, onUpload, isUploading }) {
           onClick={() => inputRef.current?.click()}
           disabled={isUploading}
         >
-          {certInfo?.loaded ? 'Заменить' : 'Загрузить .cer'}
+          Загрузить
         </Button>
       </Box>
     </Box>
   );
 }
 
-function MtlsRow({ certInfo, onUpload, isUploading, useHostContainer }) {
+function ManualPfxRow({ certInfo, onUpload, isUploading, hidden }) {
   const inputRef = useRef(null);
   const [passphrase, setPassphrase] = useState('');
 
-  if (useHostContainer) {
-    return (
-      <Alert severity="info" icon={<VpnKeyIcon />} sx={{ mb: 2 }}>
-        mTLS: используется контейнер КриптоПро на сервере Ubuntu (NBKI_CSP_CONTAINER).
-        Загрузка .pfx не требуется.
-      </Alert>
-    );
-  }
+  if (hidden) return null;
 
   return (
-    <Box sx={{ py: 1.5, mb: 1 }}>
+    <Box sx={{ py: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
         <VpnKeyIcon fontSize="small" color="primary" />
-        <Typography variant="subtitle2">Контейнер mTLS (.pfx) *</Typography>
-        {certInfo?.loaded && (
-          <Chip size="small" icon={<CheckCircleIcon />} label="Загружен" color="success" variant="outlined" />
-        )}
+        <Typography variant="subtitle2">Запасной вариант: загрузка PFX через браузер</Typography>
       </Stack>
-      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-        Экспортируйте testbank2025 из КриптоПро: «Экспорт закрытого ключа и сертификатов» → PKCS#12 (.pfx)
-      </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
         <TextField
           size="small"
           type="password"
-          label="Пароль контейнера"
+          label="Пароль"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
         />
@@ -113,9 +156,8 @@ function MtlsRow({ certInfo, onUpload, isUploading, useHostContainer }) {
           }}
         />
         <Button
-          variant="contained"
+          variant="outlined"
           size="small"
-          startIcon={isUploading ? <CircularProgress size={16} color="inherit" /> : <UploadFileIcon />}
           onClick={() => inputRef.current?.click()}
           disabled={isUploading}
         >
@@ -126,9 +168,18 @@ function MtlsRow({ certInfo, onUpload, isUploading, useHostContainer }) {
   );
 }
 
+const MANUAL_CER_FIELDS = [
+  { type: 'ca', label: 'CA НБКИ', hint: 'Обычно не нужно — используется demoserver*.cer из cert/' },
+  { type: 'sign', label: 'Подпись', hint: 'Справочно' },
+  { type: 'encrypt', label: 'Шифрование СГКО', hint: 'Справочно' },
+];
+
 export default function CertificatesSection({ certificates, readiness, onUpload, uploadingType }) {
   const certMap = Object.fromEntries((certificates ?? []).map((c) => [c.type, c]));
-  const useHostContainer = readiness?.checks?.find((c) => c.id === 'mtls')?.message?.includes('Контейнер CSP');
+  const [showManual, setShowManual] = useState(false);
+
+  const crypto = readiness?.crypto;
+  const autoConfigured = crypto?.clientSource === 'csp-container';
 
   return (
     <Card>
@@ -138,24 +189,31 @@ export default function CertificatesSection({ certificates, readiness, onUpload,
           <Typography variant="h6">Сертификаты</Typography>
         </Stack>
 
-        <MtlsRow
-          certInfo={certMap.mtls}
-          onUpload={onUpload}
-          isUploading={uploadingType === 'mtls'}
-          useHostContainer={useHostContainer}
-        />
+        <SetupHint readiness={readiness} />
+        <CertBundleStatus catalog={crypto?.catalog} />
 
-        <Divider sx={{ my: 1 }} />
+        <Button size="small" onClick={() => setShowManual((v) => !v)} sx={{ mb: 1 }}>
+          {showManual ? 'Скрыть ручную загрузку' : 'Ручная загрузка (необязательно)'}
+        </Button>
 
-        {CER_FIELDS.map((field) => (
-          <CerRow
-            key={field.type}
-            field={field}
-            certInfo={certMap[field.type]}
+        <Collapse in={showManual}>
+          <Divider sx={{ my: 1 }} />
+          <ManualPfxRow
+            certInfo={certMap.mtls}
             onUpload={onUpload}
-            isUploading={uploadingType === field.type}
+            isUploading={uploadingType === 'mtls'}
+            hidden={autoConfigured}
           />
-        ))}
+          {MANUAL_CER_FIELDS.map((field) => (
+            <CerRow
+              key={field.type}
+              field={field}
+              certInfo={certMap[field.type]}
+              onUpload={onUpload}
+              isUploading={uploadingType === field.type}
+            />
+          ))}
+        </Collapse>
       </CardContent>
     </Card>
   );

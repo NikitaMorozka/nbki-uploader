@@ -3,34 +3,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const config = require('../config');
-const certStorage = require('./certStorage');
-const { resolveCurlBin } = require('./cryptoReadiness');
+const { resolveCurlBin, buildCertArg, resolveCaPath } = require('./cryptoProvision');
 const logger = require('../logger');
-
-function buildCertArg() {
-  if (config.cspContainer) {
-    return config.cspContainer.startsWith('cont:')
-      ? config.cspContainer
-      : `cont:${config.cspContainer}`;
-  }
-
-  const paths = certStorage.getLoadedPaths();
-  const mtlsMeta = certStorage.getMtlsMeta();
-  const pfxPath = paths.mtls || config.clientPfxPath;
-
-  if (!pfxPath || !fs.existsSync(pfxPath)) {
-    throw new Error('Не найден PFX для mTLS. Загрузите .pfx или укажите NBKI_CSP_CONTAINER.');
-  }
-
-  const passphrase = mtlsMeta?.passphrase || config.clientPfxPassphrase || '';
-  return passphrase ? `${pfxPath}:${passphrase}` : pfxPath;
-}
 
 function runCurl(method, url, options = {}) {
   const curl = resolveCurlBin();
   if (!curl?.isCryptoPro) {
     throw new Error(
-      'CryptoPro curl не найден. Установите КриптоПро CSP на Ubuntu и смонтируйте /opt/cprocsp в Docker.'
+      `CryptoPro curl не найден в ${config.cprocspBinDir}. Установите КриптоПро CSP и смонтируйте /opt/cprocsp в Docker.`
     );
   }
 
@@ -46,9 +26,9 @@ function runCurl(method, url, options = {}) {
     '--cert', buildCertArg(),
   ];
 
-  const ca = certStorage.getLoadedPaths().ca || config.caCertPath;
-  if (ca && fs.existsSync(ca)) {
-    args.push('--cacert', ca);
+  const ca = resolveCaPath();
+  if (ca.path && fs.existsSync(ca.path)) {
+    args.push('--cacert', ca.path);
   }
   if (!config.tlsRejectUnauthorized) {
     args.push('--insecure');

@@ -18,8 +18,8 @@ RUN mkdir -p /app/data/logs /app/data/uploads /app/data/certs
 
 ENV NODE_ENV=production
 ENV DATA_DIR=/app/data
-ENV NBKI_CURL_BIN=/opt/cprocsp/bin/curl
-ENV NBKI_CSPTEST_BIN=/opt/cprocsp/bin/csptest
+ENV NBKI_CPROCSP_BIN_DIR=/opt/cprocsp/bin/amd64
+ENV NBKI_CERTS_DIR=/app/cert
 
 EXPOSE 3001
 

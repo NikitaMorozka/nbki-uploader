@@ -12,38 +12,67 @@ ok()   { echo -e "${GREEN}[OK]${NC} $*"; }
 fail() { echo -e "${RED}[FAIL]${NC} $*"; ERR=1; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ERR=0
-CONTAINER="${NBKI_CSP_CONTAINER:-\\.\HDIMAGE\testbank2025}"
+CONTAINER="${NBKI_CSP_CONTAINER:-}"
+CERTS_DIR="${NBKI_CERTS_DIR:-$SCRIPT_DIR/../cert}"
+CSP_BIN_DIR="${NBKI_CPROCSP_BIN_DIR:-/opt/cprocsp/bin/amd64}"
 
 echo "=== Проверка КриптоПро CSP ==="
 
-if [[ -x /opt/cprocsp/bin/cpconfig ]]; then
+if [[ -x /opt/cprocsp/bin/cpconfig ]] || [[ -x "$CSP_BIN_DIR/cpconfig" ]]; then
   ok "cpconfig найден"
-  /opt/cprocsp/bin/cpconfig -license -view 2>/dev/null || warn "Не удалось прочитать лицензию"
+  "${CSP_BIN_DIR}/cpconfig" -license -view 2>/dev/null || /opt/cprocsp/bin/cpconfig -license -view 2>/dev/null || warn "Не удалось прочитать лицензию"
 else
   fail "КриптоПро CSP не установлен (/opt/cprocsp отсутствует)"
 fi
 
-if [[ -x /opt/cprocsp/bin/curl ]]; then
+CURL_BIN="${NBKI_CURL_BIN:-$CSP_BIN_DIR/curl}"
+CSPTST_BIN="${NBKI_CSPTEST_BIN:-$CSP_BIN_DIR/csptest}"
+
+if [[ -x "$CURL_BIN" ]]; then
+  ok "CryptoPro curl: $($CURL_BIN --version 2>&1 | head -1)"
+elif [[ -x /opt/cprocsp/bin/curl ]]; then
   ok "CryptoPro curl: $(/opt/cprocsp/bin/curl --version 2>&1 | head -1)"
 else
-  fail "CryptoPro curl не найден: /opt/cprocsp/bin/curl"
+  fail "CryptoPro curl не найден: $CURL_BIN"
 fi
 
-if [[ -x /opt/cprocsp/bin/csptest ]]; then
-  OUTPUT=$(/opt/cprocsp/bin/csptest -keyset -enum_cont -verifycontext -fqcn 2>&1 || true)
-  SHORT=$(echo "$CONTAINER" | sed 's/.*\\//')
-  if echo "$OUTPUT" | grep -q "$SHORT"; then
-    ok "Контейнер найден: $CONTAINER"
+if [[ -x "$CSPTST_BIN" ]]; then
+  OUTPUT=$($CSPTST_BIN -keyset -enum_cont -verifycontext -fqcn 2>&1 || true)
+  if [[ -n "$CONTAINER" ]]; then
+    SHORT=$(echo "$CONTAINER" | sed 's/.*\\//')
+    if echo "$OUTPUT" | grep -q "$SHORT"; then
+      ok "Контейнер найден: $CONTAINER"
+    else
+      fail "Контейнер не найден: $CONTAINER"
+      echo "$OUTPUT" | head -20
+    fi
   else
-    fail "Контейнер не найден: $CONTAINER"
-    echo "$OUTPUT" | head -20
+    COUNT=$(echo "$OUTPUT" | grep -c '\\\\\.\\' || true)
+    if [[ "$COUNT" -ge 1 ]]; then
+      ok "Контейнеры CSP найдены (автовыбор включён)"
+      echo "$OUTPUT" | grep '\\\\\.\\' | head -5
+    else
+      warn "Контейнеры CSP не найдены — выполните: sudo ./scripts/setup-certs-linux.sh"
+    fi
   fi
 else
-  fail "csptest не найден"
+  fail "csptest не найден: $CSPTST_BIN"
 fi
 
-if [[ -x /opt/cprocsp/bin/certmgr ]]; then
+if [[ -d "$CERTS_DIR" ]]; then
+  ok "Папка cert: $CERTS_DIR"
+  ls -la "$CERTS_DIR" 2>/dev/null | head -12 || true
+else
+  warn "Папка cert не найдена: $CERTS_DIR"
+fi
+
+CERTMGR_BIN="${CSP_BIN_DIR}/certmgr"
+if [[ -x "$CERTMGR_BIN" ]]; then
+  ok "certmgr найден"
+  "$CERTMGR_BIN" -list -store uMy 2>/dev/null | head -15 || warn "Хранилище uMy пусто"
+elif [[ -x /opt/cprocsp/bin/certmgr ]]; then
   ok "certmgr найден"
   /opt/cprocsp/bin/certmgr -list -store uMy 2>/dev/null | head -15 || warn "Хранилище uMy пусто"
 else
