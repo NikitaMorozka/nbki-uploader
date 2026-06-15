@@ -1,10 +1,7 @@
 const config = require('../config');
 const certStorage = require('./certStorage');
 const { scanCertDir } = require('./certCatalog');
-const {
-  resolveCurlBin,
-  getProvisionSummary,
-} = require('./cryptoProvision');
+const { getProvisionSummary, resolveCurlBin } = require('./cryptoProvision');
 
 /**
  * Проверяет готовность к отправке в НБКИ (п. 6.3 требований НБКИ).
@@ -13,9 +10,8 @@ function getReadiness() {
   const summary = getProvisionSummary();
   const { curl, client, ca, csp } = summary;
   const catalog = scanCertDir();
-
-  const hasCryptoProCurl = Boolean(curl?.isCryptoPro);
-  const hasClientAuth = client.source === 'csp-container' || Boolean(client.pfxPath);
+  const hasClientAuth =
+    client.source === 'csp-container' || Boolean(client.pfxPath);
   const hasCa = Boolean(ca.path) || !config.tlsRejectUnauthorized;
 
   const checks = [
@@ -99,6 +95,8 @@ function getReadiness() {
       cprocspBinDir: config.cprocspBinDir,
       cspContainers: csp.available,
       cspContainer: csp.container,
+      certArg: summary.certArg,
+      certArgError: summary.certArgError,
       catalog,
     },
   };

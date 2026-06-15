@@ -3,27 +3,23 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const config = require('../config');
-const { resolveCurlBin, buildCertArg, resolveCaPath } = require('./cryptoProvision');
+const {
+  resolveCurlBin,
+  resolveCertArg,
+  invalidateCertCache,
+  certArgCandidates,
+  resolveCaPath,
+} = require('./cryptoProvision');
 const logger = require('../logger');
 
-function runCurl(method, url, options = {}) {
-  const curl = resolveCurlBin();
-  if (!curl?.isCryptoPro) {
-    throw new Error(
-      `CryptoPro curl не найден в ${config.cprocspBinDir}. Установите КриптоПро CSP и смонтируйте /opt/cprocsp в Docker.`
-    );
-  }
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nbki-curl-'));
-  const bodyFile = path.join(tmpDir, 'body.bin');
-
+function runCurlOnce(curlBin, method, url, bodyFile, certArg, options = {}) {
   const args = [
     '-sS',
     '-X', method,
     '-o', bodyFile,
     '-w', '%{http_code}',
     '--max-time', String(Math.max(30, Math.floor(config.requestTimeoutMs / 1000))),
-    '--cert', buildCertArg(),
+    '--cert', certArg,
   ];
 
   const ca = resolveCaPath();
@@ -45,13 +41,57 @@ function runCurl(method, url, options = {}) {
 
   args.push(url);
 
-  logger.info('Запрос к НБКИ (CryptoPro curl)', { method, url, curl: curl.bin });
-
-  const result = spawnSync(curl.bin, args, {
+  return spawnSync(curlBin, args, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     timeout: config.requestTimeoutMs + 10000,
   });
+}
+
+function isCertError(stderr) {
+  const text = String(stderr || '').toLowerCase();
+  return text.includes('(58)') || text.includes('certificate') && text.includes('failed');
+}
+
+function runCurl(method, url, options = {}) {
+  const curl = resolveCurlBin();
+  if (!curl?.isCryptoPro) {
+    throw new Error(
+      `CryptoPro curl не найден в ${config.cprocspBinDir}. Установите КриптоПро CSP и смонтируйте /opt/cprocsp в Docker.`
+    );
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nbki-curl-'));
+  const bodyFile = path.join(tmpDir, 'body.bin');
+
+  const candidates = (() => {
+    try {
+      return certArgCandidates();
+    } catch {
+      return [resolveCertArg()];
+    }
+  })();
+
+  let result = null;
+  let usedCertArg = null;
+
+  for (const certArg of candidates) {
+    logger.info('Запрос к НБКИ (CryptoPro curl)', { method, url, curl: curl.bin, cert: certArg });
+    result = runCurlOnce(curl.bin, method, url, bodyFile, certArg, options);
+    usedCertArg = certArg;
+
+    if (!result.error && !(result.status !== 0 && isCertError(result.stderr))) {
+      break;
+    }
+
+    if (isCertError(result.stderr)) {
+      logger.warn('Ошибка сертификата, пробуем следующий вариант', {
+        cert: certArg,
+        stderr: (result.stderr || '').trim().slice(0, 200),
+      });
+      invalidateCertCache();
+    }
+  }
 
   try {
     if (result.error) throw result.error;

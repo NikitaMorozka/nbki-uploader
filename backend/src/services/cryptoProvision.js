@@ -4,7 +4,12 @@ const { spawnSync } = require('child_process');
 const config = require('../config');
 const certStorage = require('./certStorage');
 const { findCertByRole, readContainerPassphrase } = require('./certCatalog');
-const { parseContainerLines, pickContainer } = require('./cryptoProvisionLogic');
+const {
+  parseContainerLines,
+  pickContainer,
+  buildContainerCertArgs,
+  containerShortName,
+} = require('./cryptoProvisionLogic');
 
 const CSP_BIN_NAMES = {
   curl: 'curl',
@@ -18,6 +23,8 @@ const CSP_BIN_CANDIDATE_DIRS = [
   '/opt/cprocsp/bin',
   '/opt/cprocsp/sbin',
 ].filter(Boolean);
+
+let cachedCertArg = null;
 
 function fileExists(filePath) {
   return Boolean(filePath && fs.existsSync(filePath));
@@ -94,40 +101,76 @@ function resolveCspContainer() {
   };
 }
 
-function resolveClientAuth() {
-  const csp = resolveCspContainer();
-  if (csp.found && csp.container) {
-    return {
-      source: 'csp-container',
-      container: csp.container,
-      label: csp.auto
-        ? `КриптоПро CSP (авто): ${csp.container}`
-        : `КриптоПро CSP: ${csp.container}`,
-      auto: csp.auto,
-    };
-  }
+function containerHasKeyFiles(container) {
+  const short = containerShortName(container);
+  const keysDir = path.join('/var/opt/cprocsp/keys', short);
+  if (!fileExists(keysDir)) return false;
 
+  try {
+    const names = fs.readdirSync(keysDir);
+    return names.some((name) =>
+      /\.(key|000|001|pfx|p12)$/i.test(name) || name.length >= 4
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolvePfxClient() {
   const paths = certStorage.getLoadedPaths();
   const mtlsMeta = certStorage.getMtlsMeta();
   const catalogPfx = findCertByRole('clientPfx');
   const pfxPath =
     paths.mtls ||
-    (fileExists(config.clientPfxPath) ? config.clientPfxPath : null) ||
-    catalogPfx;
+    catalogPfx ||
+    (fileExists(config.clientPfxPath) ? config.clientPfxPath : null);
 
-  if (pfxPath) {
-    const passphrase = mtlsMeta?.passphrase || readContainerPassphrase();
-    const source = paths.mtls ? 'web-pfx' : catalogPfx === pfxPath ? 'cert-dir-pfx' : 'env-pfx';
+  if (!pfxPath) return null;
+
+  const passphrase = mtlsMeta?.passphrase || readContainerPassphrase();
+  const source = paths.mtls ? 'web-pfx' : catalogPfx === pfxPath ? 'cert-dir-pfx' : 'env-pfx';
+
+  return {
+    source,
+    pfxPath,
+    passphrase,
+    label:
+      source === 'web-pfx'
+        ? `PFX (WEB): ${mtlsMeta?.originalName || path.basename(pfxPath)}`
+        : source === 'cert-dir-pfx'
+          ? `PFX (cert/): ${path.basename(pfxPath)}`
+          : `PFX: ${pfxPath}`,
+  };
+}
+
+function resolveClientAuth() {
+  const csp = resolveCspContainer();
+  const pfx = resolvePfxClient();
+
+  if (csp.found && csp.container && containerHasKeyFiles(csp.container)) {
     return {
-      source,
-      pfxPath,
-      passphrase,
-      label:
-        source === 'web-pfx'
-          ? `PFX (WEB): ${mtlsMeta?.originalName || path.basename(pfxPath)}`
-          : source === 'cert-dir-pfx'
-            ? `PFX (cert/): ${path.basename(pfxPath)}`
-            : `PFX: ${pfxPath}`,
+      source: 'csp-container',
+      container: csp.container,
+      certArgs: buildContainerCertArgs(csp.container),
+      label: csp.auto
+        ? `КриптоПро CSP (авто): ${containerShortName(csp.container)}`
+        : `КриптоПро CSP: ${containerShortName(csp.container)}`,
+      auto: csp.auto,
+    };
+  }
+
+  if (pfx) {
+    return pfx;
+  }
+
+  if (csp.found && csp.container) {
+    return {
+      source: 'csp-container-no-key',
+      container: csp.container,
+      label: `Контейнер без ключа: ${containerShortName(csp.container)}`,
+      error:
+        `Контейнер ${containerShortName(csp.container)} найден, но закрытый ключ отсутствует. ` +
+        'Выполните sudo ./scripts/setup-certs-linux.sh (нужен testbk2025.img или .pfx в cert/)',
     };
   }
 
@@ -145,8 +188,8 @@ function resolveClientAuth() {
     source: 'missing',
     label: 'Клиентский сертификат не настроен',
     error:
-      'Выполните scripts/setup-certs-linux.sh на хосте Ubuntu (КриптоПро CSP + папка cert/). ' +
-      'Нужен ключевой контейнер с закрытым ключом для 2-сторонней аутентификации.',
+      'Выполните scripts/setup-certs-linux.sh на хосте Ubuntu. ' +
+      'Нужен закрытый ключ (testbk2025.img или .pfx) в cert/',
   };
 }
 
@@ -167,19 +210,82 @@ function resolveCaPath() {
   return { path: null, source: 'missing' };
 }
 
-function buildCertArg() {
-  const client = resolveClientAuth();
+function buildCurlCaArgs() {
+  const args = [];
+  const ca = resolveCaPath();
+  if (ca.path && fs.existsSync(ca.path)) {
+    args.push('--cacert', ca.path);
+  }
+  if (!config.tlsRejectUnauthorized) {
+    args.push('--insecure');
+  }
+  return args;
+}
 
-  if (client.source === 'csp-container') {
-    const name = client.container;
-    return name.startsWith('cont:') ? name : `cont:${name}`;
+function certArgCandidates() {
+  const client = resolveClientAuth();
+  const candidates = [];
+
+  if (client.source === 'csp-container' && client.certArgs?.length) {
+    candidates.push(...client.certArgs);
   }
 
   if (client.pfxPath && fileExists(client.pfxPath)) {
-    return client.passphrase ? `${client.pfxPath}:${client.passphrase}` : client.pfxPath;
+    const pfxArg = client.passphrase ? `${client.pfxPath}:${client.passphrase}` : client.pfxPath;
+    candidates.push(pfxArg);
   }
 
-  throw new Error(client.error || 'Не найден клиентский сертификат для 2-сторонней аутентификации');
+  if (!candidates.length) {
+    throw new Error(client.error || 'Не найден клиентский сертификат для 2-сторонней аутентификации');
+  }
+
+  return [...new Set(candidates)];
+}
+
+function probeCertArg(certArg) {
+  const curl = resolveCurlBin();
+  if (!curl?.bin) return false;
+
+  const args = [
+    '-sS',
+    '-o', '/dev/null',
+    '-w', '%{http_code}',
+    '--max-time', '20',
+    '--cert', certArg,
+    ...buildCurlCaArgs(),
+    `${config.nbkiBaseUrl}${config.nbkiUploadPath}`,
+  ];
+
+  const result = spawnSync(curl.bin, args, { encoding: 'utf8', timeout: 25000 });
+  const stderr = (result.stderr || '').toLowerCase();
+  if (stderr.includes('(58)') || stderr.includes('certificate') && stderr.includes('failed')) {
+    return false;
+  }
+  return result.status === 0 || !stderr.includes('error');
+}
+
+function resolveCertArg() {
+  if (cachedCertArg) return cachedCertArg;
+
+  const candidates = certArgCandidates();
+  for (const certArg of candidates) {
+    if (probeCertArg(certArg)) {
+      cachedCertArg = certArg;
+      return certArg;
+    }
+  }
+
+  // Если probe не прошёл (сеть недоступна) — берём первый кандидат (короткое имя cont:)
+  cachedCertArg = candidates[0];
+  return cachedCertArg;
+}
+
+function buildCertArg() {
+  return resolveCertArg();
+}
+
+function invalidateCertCache() {
+  cachedCertArg = null;
 }
 
 function getProvisionSummary() {
@@ -188,17 +294,27 @@ function getProvisionSummary() {
   const ca = resolveCaPath();
   const csp = resolveCspContainer();
 
+  let certArg = null;
+  let certArgError = null;
+  try {
+    certArg = resolveCertArg();
+  } catch (err) {
+    certArgError = err.message;
+  }
+
   return {
     curl,
     client,
     ca,
     csp,
+    certArg,
+    certArgError,
     certsDir: config.certsDir,
     cprocspBinDir: config.cprocspBinDir,
   };
 }
 
-/** @deprecated используйте resolveClientAuth */
+/** @deprecated */
 const resolveMtls = resolveClientAuth;
 
 module.exports = {
@@ -210,5 +326,8 @@ module.exports = {
   resolveMtls,
   resolveCaPath,
   buildCertArg,
+  certArgCandidates,
+  resolveCertArg,
+  invalidateCertCache,
   getProvisionSummary,
 };

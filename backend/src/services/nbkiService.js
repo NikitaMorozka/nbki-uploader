@@ -2,6 +2,7 @@ const config = require('../config');
 const logger = require('../logger');
 const { assertReady } = require('./cryptoReadiness');
 const curlTransport = require('./nbkiCurlTransport');
+const { invalidateCertCache } = require('./cryptoProvision');
 const submissionStorage = require('./submissionStorage');
 const { buildTicketFilenames } = require('../utils/filename');
 const { parseUploadResponse } = require('../utils/parseUploadResponse');
@@ -118,6 +119,7 @@ class NbkiService {
   }
 
   refreshTls() {
+    invalidateCertCache();
     logger.info('Конфигурация сертификатов обновлена');
   }
 }
