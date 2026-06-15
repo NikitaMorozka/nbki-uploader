@@ -25,6 +25,9 @@ const CSP_BIN_CANDIDATE_DIRS = [
 ].filter(Boolean);
 
 let cachedCertArg = null;
+let cachedContainers = null;
+let cachedContainersAt = 0;
+const CONTAINER_CACHE_MS = 60_000;
 
 function fileExists(filePath) {
   return Boolean(filePath && fs.existsSync(filePath));
@@ -68,8 +71,15 @@ function resolveCurlBin() {
 }
 
 function listCspContainers() {
+  const now = Date.now();
+  if (cachedContainers && now - cachedContainersAt < CONTAINER_CACHE_MS) {
+    return cachedContainers;
+  }
+
   const csptest = resolveCspBin('csptest', config.csptestBin);
-  if (!csptest) return { csptest: null, containers: [], error: 'csptest не найден' };
+  if (!csptest) {
+    return { csptest: null, containers: [], error: 'csptest не найден' };
+  }
 
   const result = spawnSync(
     csptest,
@@ -79,7 +89,14 @@ function listCspContainers() {
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   const containers = parseContainerLines(output);
 
-  return { csptest, containers, output, error: containers.length ? null : 'контейнеры не найдены' };
+  cachedContainers = {
+    csptest,
+    containers,
+    output,
+    error: containers.length ? null : 'контейнеры не найдены',
+  };
+  cachedContainersAt = now;
+  return cachedContainers;
 }
 
 function resolveCspContainer() {
@@ -250,42 +267,47 @@ function probeCertArg(certArg) {
     '-sS',
     '-o', '/dev/null',
     '-w', '%{http_code}',
-    '--max-time', '20',
+    '--max-time', '10',
     '--cert', certArg,
     ...buildCurlCaArgs(),
     `${config.nbkiBaseUrl}${config.nbkiUploadPath}`,
   ];
 
-  const result = spawnSync(curl.bin, args, { encoding: 'utf8', timeout: 25000 });
+  const result = spawnSync(curl.bin, args, { encoding: 'utf8', timeout: 15000 });
   const stderr = (result.stderr || '').toLowerCase();
-  if (stderr.includes('(58)') || stderr.includes('certificate') && stderr.includes('failed')) {
+  if (stderr.includes('(58)') || (stderr.includes('certificate') && stderr.includes('failed'))) {
     return false;
   }
   return result.status === 0 || !stderr.includes('error');
 }
 
-function resolveCertArg() {
-  if (cachedCertArg) return cachedCertArg;
+function resolveCertArg(options = {}) {
+  const { probe = false } = options;
+  if (cachedCertArg && !probe) return cachedCertArg;
 
   const candidates = certArgCandidates();
-  for (const certArg of candidates) {
-    if (probeCertArg(certArg)) {
-      cachedCertArg = certArg;
-      return certArg;
+
+  if (probe) {
+    for (const certArg of candidates) {
+      if (probeCertArg(certArg)) {
+        cachedCertArg = certArg;
+        return certArg;
+      }
     }
   }
 
-  // Если probe не прошёл (сеть недоступна) — берём первый кандидат (короткое имя cont:)
   cachedCertArg = candidates[0];
   return cachedCertArg;
 }
 
 function buildCertArg() {
-  return resolveCertArg();
+  return resolveCertArg({ probe: true });
 }
 
 function invalidateCertCache() {
   cachedCertArg = null;
+  cachedContainers = null;
+  cachedContainersAt = 0;
 }
 
 function getProvisionSummary() {
@@ -297,7 +319,7 @@ function getProvisionSummary() {
   let certArg = null;
   let certArgError = null;
   try {
-    certArg = resolveCertArg();
+    certArg = resolveCertArg({ probe: false });
   } catch (err) {
     certArgError = err.message;
   }

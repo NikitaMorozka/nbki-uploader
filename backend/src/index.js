@@ -24,11 +24,20 @@ app.use('/api', apiRoutes);
 app.use(errorHandler);
 
 app.listen(config.port, () => {
-  const readiness = getReadiness();
   logger.info(`Backend запущен на порту ${config.port}`, {
     nbkiBaseUrl: config.nbkiBaseUrl,
     dataDir: config.dataDir,
-    ready: readiness.ready,
-    missing: readiness.missing,
+  });
+
+  setImmediate(() => {
+    try {
+      const readiness = getReadiness();
+      logger.info('Проверка готовности НБКИ', {
+        ready: readiness.ready,
+        missing: readiness.missing,
+      });
+    } catch (err) {
+      logger.warn('Не удалось проверить готовность при старте', { error: err.message });
+    }
   });
 });

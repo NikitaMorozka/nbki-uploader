@@ -67,8 +67,9 @@ function runCurl(method, url, options = {}) {
   const candidates = (() => {
     try {
       return certArgCandidates();
-    } catch {
-      return [resolveCertArg()];
+    } catch (err) {
+      logger.error('Не удалось определить сертификат для curl', { error: err.message });
+      throw err;
     }
   })();
 
