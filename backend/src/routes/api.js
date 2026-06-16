@@ -10,6 +10,7 @@ const certStorage = require('../services/certStorage');
 const nbkiService = require('../services/nbkiService');
 const { getReadiness } = require('../services/cryptoReadiness');
 const { isCerExtension } = require('../utils/certFormat');
+const { isAllowedUploadFile, allowedUploadFormatsLabel, ALLOWED_UPLOAD_ACCEPT } = require('../utils/uploadFileTypes');
 
 const router = express.Router();
 
@@ -58,6 +59,13 @@ router.post('/upload', (req, res, next) => {
 
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Файл не выбран' });
+    }
+
+    if (!isAllowedUploadFile(req.file.originalname)) {
+      return res.status(400).json({
+        success: false,
+        message: `Недопустимый формат файла. Разрешены: ${allowedUploadFormatsLabel()}`,
+      });
     }
 
     tempPath = req.file.path;
@@ -180,6 +188,8 @@ router.get('/config', (_req, res) => {
     ticket1PollIntervalMs: config.ticket1PollIntervalMs,
     ticket2PollIntervalMs: config.ticket2PollIntervalMs,
     ready: readiness.ready,
+    allowedUploadExtensions: allowedUploadFormatsLabel(),
+    allowedUploadAccept: ALLOWED_UPLOAD_ACCEPT,
   });
 });
 

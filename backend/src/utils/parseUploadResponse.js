@@ -12,7 +12,7 @@ function parseUploadResponse(body, expectedFilename) {
     lower.includes('successfully uploaded');
 
   if (isSuccess) {
-    const uploadedLine = lines.find((l) => /\.(zip|p7m|enc)/i.test(l)) || expectedFilename;
+    const uploadedLine = lines.find((l) => /\.(xml|zip|p7m|enc)/i.test(l)) || expectedFilename;
     return {
       success: true,
       message: 'Файл успешно принят НБКИ',

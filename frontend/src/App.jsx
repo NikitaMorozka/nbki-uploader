@@ -51,6 +51,13 @@ export default function App() {
   };
 
   const handleFileSelect = (file) => {
+    const name = file.name.toLowerCase();
+    const allowed = ['.xml', '.zip', '.p7m', '.p7s', '.enc'];
+    const ok = allowed.some((ext) => name.endsWith(ext));
+    if (!ok) {
+      showNotification(`Допустимые форматы: ${allowed.join(', ')}`, 'error');
+      return;
+    }
     setSelectedFile(file);
     setGlobalError(null);
     addLog('info', `Файл выбран: ${file.name}`);

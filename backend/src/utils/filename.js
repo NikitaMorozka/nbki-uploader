@@ -17,12 +17,15 @@ function buildTicketFilenames(filename, ticketNumber) {
   }
 
   const extension = filename.slice(lastDot + 1);
-  const baseWithZip = filename.slice(0, lastDot);
-  const ticketBase = baseWithZip.replace(/\.zip$/i, `_ticket${ticketNumber}.zip`);
+  const nameWithoutExt = filename.slice(0, lastDot);
+
+  const ticketZipBase = nameWithoutExt.endsWith('.zip')
+    ? nameWithoutExt.replace(/\.zip$/i, `_ticket${ticketNumber}.zip`)
+    : `${nameWithoutExt}_ticket${ticketNumber}.zip`;
 
   return {
-    primary: `${ticketBase}.${extension}`,
-    fallback: ticketBase,
+    primary: `${ticketZipBase}.${extension}`,
+    fallback: ticketZipBase,
     extension,
   };
 }
