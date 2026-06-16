@@ -41,10 +41,9 @@ export default function App() {
     retry: false,
   });
 
-  const ready = readiness?.ready ?? config?.ready ?? false;
   const lastUploadedFile = lastFileData?.filename ?? null;
   const ticketCount = config?.ticketCount ?? 2;
-  const ticketsEnabled = ready && Boolean(lastUploadedFile || uploadSuccess);
+  const ticketsEnabled = Boolean(lastUploadedFile || uploadSuccess);
 
   const showNotification = (message, severity = 'info') => {
     setSnackbar({ open: true, message, severity });
@@ -89,7 +88,7 @@ export default function App() {
   });
 
   const handleUpload = () => {
-    if (!selectedFile || !ready) return;
+    if (!selectedFile) return;
     uploadMutation.mutate(selectedFile);
   };
 
@@ -212,7 +211,6 @@ export default function App() {
             isUploading={uploadMutation.isPending}
             lastUploadedFile={lastUploadedFile}
             uploadSuccess={uploadSuccess}
-            ready={ready}
           />
 
           <TicketsSection

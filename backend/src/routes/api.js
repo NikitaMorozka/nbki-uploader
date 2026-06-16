@@ -47,16 +47,6 @@ router.post('/upload', (req, res, next) => {
   let tempPath = null;
 
   try {
-    const readiness = getReadiness();
-    if (!readiness.ready) {
-      return res.status(503).json({
-        success: false,
-        status: 503,
-        message: 'Система не готова. Загрузите сертификаты и установите КриптоПро CSP.',
-        readiness,
-      });
-    }
-
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Файл не выбран' });
     }
@@ -101,16 +91,6 @@ router.post('/upload', (req, res, next) => {
 
 router.get('/ticket/:number', async (req, res, next) => {
   try {
-    const readiness = getReadiness();
-    if (!readiness.ready) {
-      return res.status(503).json({
-        success: false,
-        status: 503,
-        message: 'Система не готова. Загрузите сертификаты и установите КриптоПро CSP.',
-        readiness,
-      });
-    }
-
     const ticketNumber = parseInt(req.params.number, 10);
     if (isNaN(ticketNumber) || ticketNumber < 1) {
       return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });

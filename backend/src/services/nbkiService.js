@@ -1,6 +1,5 @@
 const config = require('../config');
 const logger = require('../logger');
-const { assertReady } = require('./cryptoReadiness');
 const curlTransport = require('./nbkiCurlTransport');
 const { invalidateCertCache } = require('./cryptoProvision');
 const submissionStorage = require('./submissionStorage');
@@ -18,8 +17,6 @@ class NbkiService {
   }
 
   async uploadFile(filePath, originalName) {
-    assertReady();
-
     logger.info('Отправка файла в НБКИ (uploadvb.cgi)', {
       filename: originalName,
       url: this.uploadUrl,
@@ -50,8 +47,6 @@ class NbkiService {
   }
 
   async fetchTicket(uploadedFilename, ticketNumber) {
-    assertReady();
-
     const pollCheck = submissionStorage.canPollTicket(ticketNumber);
     if (!pollCheck.allowed) {
       const err = new Error(pollCheck.reason);

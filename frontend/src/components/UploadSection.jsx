@@ -7,7 +7,6 @@ import {
   Typography,
   Chip,
   CircularProgress,
-  Alert,
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import SendIcon from '@mui/icons-material/Send';
@@ -19,7 +18,6 @@ export default function UploadSection({
   isUploading,
   lastUploadedFile,
   uploadSuccess,
-  ready,
 }) {
   const inputRef = useRef(null);
 
@@ -29,12 +27,6 @@ export default function UploadSection({
         <Typography variant="h6" gutterBottom>
           Отправка файла в НБКИ
         </Typography>
-
-        {!ready && (
-          <Alert severity="info" sx={{ mb: 2 }}>
-            Отправка заблокирована до загрузки сертификатов и настройки КриптоПро CSP на сервере.
-          </Alert>
-        )}
 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Форматы: XML, ZIP, P7M, P7S, ENC (в т.ч. .zip.p7m)
@@ -55,7 +47,6 @@ export default function UploadSection({
             variant="outlined"
             startIcon={<CloudUploadIcon />}
             onClick={() => inputRef.current?.click()}
-            disabled={!ready}
           >
             Выбрать файл
           </Button>
@@ -68,7 +59,7 @@ export default function UploadSection({
             variant="contained"
             startIcon={isUploading ? <CircularProgress size={18} color="inherit" /> : <SendIcon />}
             onClick={onUpload}
-            disabled={!ready || !selectedFile || isUploading}
+            disabled={!selectedFile || isUploading}
           >
             Отправка в БКИ
           </Button>
