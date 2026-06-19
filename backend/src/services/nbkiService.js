@@ -45,9 +45,7 @@ function cleanupFiles(files) {
   }
 }
 
-function createNbkiCurlCprocspArgs(url, encPath) {
-  const args = [];
-
+function appendCurlCprocspTlsArgs(args) {
   if (config.nbkiCurlCprocspInsecure) {
     args.push('--insecure');
   }
@@ -60,13 +58,113 @@ function createNbkiCurlCprocspArgs(url, encPath) {
   if (config.nbkiCurlCprocspCaPath) {
     args.push('--cacert', config.nbkiCurlCprocspCaPath);
   }
+}
 
+function createNbkiCurlCprocspArgs(url, encPath) {
+  const args = [];
+  appendCurlCprocspTlsArgs(args);
   args.push('-F', `file=@${encPath}`);
   args.push('-F', `pathnm=${config.nbkiUploadPathnm}`);
   args.push('-X', 'POST');
   args.push('--silent', '--show-error');
   args.push(url);
   return args;
+}
+
+function createNbkiCurlCprocspDownloadArgs(url, outputPath) {
+  const args = [];
+  appendCurlCprocspTlsArgs(args);
+  args.push('-w', '\nHTTP_CODE:%{http_code}');
+  args.push('-o', outputPath);
+  args.push('--silent', '--show-error');
+  args.push(url);
+  return args;
+}
+
+function parseCurlHttpCode(stdout) {
+  const match = String(stdout || '').match(/HTTP_CODE:(\d+)/);
+  return match ? parseInt(match[1], 10) : 0;
+}
+
+function runCurlCprocspDownload(url, outputPath) {
+  if (!config.nbkiCurlCprocspCert && !config.nbkiCurlCprocspKeyPath) {
+    throw new Error('Для curl-cprocsp не указан сертификат клиента: NBKI_CURL_CPROCSP_CERT или NBKI_CURL_CPROCSP_KEY_PATH.');
+  }
+
+  const partPath = `${outputPath}.part`;
+  cleanupFiles([partPath, outputPath]);
+
+  const args = createNbkiCurlCprocspDownloadArgs(url, partPath);
+  logger.info('Выполнение curl-cprocsp (скачивание)', { command: config.nbkiCurlCprocspCommand, url, outputPath });
+
+  const result = spawnSync(config.nbkiCurlCprocspCommand, args, {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: config.requestTimeoutMs,
+  });
+
+  if (result.error) {
+    cleanupFiles([partPath]);
+    throw new Error(`curl-cprocsp не выполнен: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    cleanupFiles([partPath]);
+    const stderr = String(result.stderr || '').trim();
+    const stdout = String(result.stdout || '').trim();
+    throw new Error(
+      `curl-cprocsp ${config.nbkiCurlCprocspCommand} завершился с кодом ${result.status}. ${stderr || stdout}`
+    );
+  }
+
+  const httpCode = parseCurlHttpCode(result.stdout);
+  if (httpCode === 200 && fs.existsSync(partPath)) {
+    fs.renameSync(partPath, outputPath);
+    return { status: 200, statusText: 'OK' };
+  }
+
+  cleanupFiles([partPath]);
+  return {
+    status: httpCode || 404,
+    statusText: httpCode === 404 ? 'Not Found' : 'Error',
+  };
+}
+
+function getDecryptedFilename(filename) {
+  if (filename.toLowerCase().endsWith('.enc')) {
+    return filename.slice(0, -4);
+  }
+  return filename;
+}
+
+function decryptTicketFile(encPath, outPath) {
+  runCommand(config.cryptcpBin, [
+    '-decr',
+    '-thumbprint', config.decryptThumbprint,
+    encPath,
+    outPath,
+  ], path.dirname(encPath));
+}
+
+function prepareTicketDownload(rawPath, rawFilename) {
+  if (!rawFilename.toLowerCase().endsWith('.enc')) {
+    const buffer = fs.readFileSync(rawPath);
+    return {
+      buffer,
+      downloadFilename: rawFilename,
+      wasDecrypted: false,
+    };
+  }
+
+  const zipFilename = getDecryptedFilename(rawFilename);
+  const zipPath = path.join(path.dirname(rawPath), zipFilename);
+  decryptTicketFile(rawPath, zipPath);
+
+  return {
+    buffer: fs.readFileSync(zipPath),
+    downloadFilename: zipFilename,
+    wasDecrypted: true,
+    zipPath,
+  };
 }
 
 function runCurlCprocspUpload(url, encPath) {
@@ -194,60 +292,130 @@ class NbkiService {
   async fetchTicket(uploadedFilename, ticketNumber) {
     const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
     const baseUrl = `${config.nbkiBaseUrl}${config.nbkiOutPath}`;
+    const ticketsDir = path.join(config.dataDir, 'tickets');
+    if (!fs.existsSync(ticketsDir)) {
+      fs.mkdirSync(ticketsDir, { recursive: true });
+    }
 
-    const fetchUrl = async (name) =>
-      axios.get(`${baseUrl}/${encodeURIComponent(name)}`, {
+    const downloadTicket = async (name) => {
+      const localPath = path.join(ticketsDir, `fetch_${ticketNumber}_${name}`);
+      const url = `${baseUrl}/${encodeURIComponent(name)}`;
+
+      if (config.useNbkiCurlCprocsp) {
+        const result = runCurlCprocspDownload(url, localPath);
+        return {
+          status: result.status,
+          statusText: result.statusText,
+          data: result.status === 200 ? fs.readFileSync(localPath) : null,
+          localPath: result.status === 200 ? localPath : null,
+        };
+      }
+
+      const response = await axios.get(url, {
         responseType: 'arraybuffer',
         validateStatus: null,
         timeout: config.requestTimeoutMs,
       });
 
-    let response = await fetchUrl(primary);
+      if (response.status === 200) {
+        fs.writeFileSync(localPath, response.data);
+      }
+
+      return {
+        status: response.status,
+        statusText: response.statusText,
+        data: response.status === 200 ? Buffer.from(response.data) : response.data,
+        localPath: response.status === 200 ? localPath : null,
+        headers: response.headers,
+      };
+    };
+
+    let response = await downloadTicket(primary);
     let usedFallback = false;
     let downloadFilename = primary;
 
     if (response.status === 404) {
       usedFallback = true;
       downloadFilename = fallback;
-      response = await fetchUrl(fallback);
+      response = await downloadTicket(fallback);
     }
 
-    if (response.status === 200) {
-      const contentType = response.headers['content-type'] || 'application/octet-stream';
-      const bodyBase64 = Buffer.from(response.data).toString('base64');
-      const acceptanceStatusOK = ticketNumber === 1 ? hasAcceptanceStatusOK(response.data) : null;
-      const filePath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
+    if (response.status === 200 && response.data) {
+      const rawPath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
+      const prepared = prepareTicketDownload(rawPath, downloadFilename);
+
+      if (prepared.wasDecrypted && prepared.zipPath) {
+        submissionStorage.saveTicketFile(ticketNumber, prepared.buffer, prepared.downloadFilename);
+        cleanupFiles([prepared.zipPath]);
+      }
+
+      const acceptanceStatusOK =
+        ticketNumber === 1 ? hasAcceptanceStatusOK(prepared.buffer) : null;
+
       submissionStorage.recordTicketDownload(ticketNumber, {
         acceptanceStatusOK,
         usedFallback,
-        downloadFilename,
+        downloadFilename: prepared.downloadFilename,
+        rawDownloadFilename: downloadFilename,
+        wasDecrypted: prepared.wasDecrypted,
       });
+
+      cleanupFiles([response.localPath]);
 
       return {
         status: response.status,
         statusText: response.statusText,
-        headers: response.headers,
-        body: bodyBase64,
+        headers: response.headers || {},
+        body: prepared.buffer.toString('base64'),
         isBinary: true,
-        downloadFilename,
+        downloadFilename: prepared.downloadFilename,
         usedFallback,
         acceptanceStatusOK,
         notReady: false,
-        contentType,
-        filePath,
+        contentType: 'application/zip',
+        filePath: rawPath,
+        wasDecrypted: prepared.wasDecrypted,
       };
     }
+
+    cleanupFiles([response.localPath]);
 
     return {
       status: response.status,
       statusText: response.statusText,
-      headers: response.headers,
+      headers: response.headers || {},
       body: response.data ? Buffer.from(response.data).toString('utf8') : null,
       isBinary: false,
       downloadFilename: null,
       usedFallback,
       acceptanceStatusOK: null,
       notReady: response.status === 404,
+    };
+  }
+
+  getDecryptedTicketFile(ticketNumber) {
+    const saved = submissionStorage.getSavedTicketFile(ticketNumber);
+    if (!saved) {
+      return null;
+    }
+
+    if (!saved.isEncrypted) {
+      return {
+        buffer: fs.readFileSync(saved.filePath),
+        downloadFilename: saved.downloadFilename,
+        acceptanceStatusOK: saved.acceptanceStatusOK,
+        usedFallback: saved.usedFallback,
+        contentType: 'application/zip',
+      };
+    }
+
+    const prepared = prepareTicketDownload(saved.filePath, saved.rawDownloadFilename);
+    return {
+      buffer: prepared.buffer,
+      downloadFilename: prepared.downloadFilename,
+      acceptanceStatusOK: saved.acceptanceStatusOK,
+      usedFallback: saved.usedFallback,
+      contentType: 'application/zip',
     };
   }
 }

@@ -133,6 +133,8 @@ class SubmissionStorageService {
       acceptanceStatusOK: meta.acceptanceStatusOK ?? null,
       usedFallback: meta.usedFallback ?? null,
       downloadFilename: meta.downloadFilename ?? null,
+      rawDownloadFilename: meta.rawDownloadFilename ?? null,
+      wasDecrypted: meta.wasDecrypted ?? null,
     };
     this._write(state);
     logger.info('Квитанция сохранена', { ticketNumber, ...meta });
@@ -151,14 +153,30 @@ class SubmissionStorageService {
       return null;
     }
 
-    const filePath = path.join(this.ticketsDir, `ticket${ticketNumber}_${ticket.downloadFilename}`);
-    if (!fs.existsSync(filePath)) {
+    const zipFilename = ticket.downloadFilename;
+    const zipPath = path.join(this.ticketsDir, `ticket${ticketNumber}_${zipFilename}`);
+    if (fs.existsSync(zipPath)) {
+      return {
+        filePath: zipPath,
+        downloadFilename: zipFilename,
+        rawDownloadFilename: ticket.rawDownloadFilename || null,
+        isEncrypted: false,
+        acceptanceStatusOK: ticket.acceptanceStatusOK,
+        usedFallback: ticket.usedFallback,
+      };
+    }
+
+    const rawFilename = ticket.rawDownloadFilename || zipFilename;
+    const rawPath = path.join(this.ticketsDir, `ticket${ticketNumber}_${rawFilename}`);
+    if (!fs.existsSync(rawPath)) {
       return null;
     }
 
     return {
-      filePath,
-      downloadFilename: ticket.downloadFilename,
+      filePath: rawPath,
+      downloadFilename: zipFilename,
+      rawDownloadFilename: rawFilename,
+      isEncrypted: rawFilename.toLowerCase().endsWith('.enc'),
       acceptanceStatusOK: ticket.acceptanceStatusOK,
       usedFallback: ticket.usedFallback,
     };

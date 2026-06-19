@@ -79,13 +79,18 @@ export default function App() {
               success: true,
               fileData: data.fileData,
               downloadFilename: data.downloadFilename,
-              contentType: data.contentType,
+              contentType: data.contentType || 'application/zip',
               acceptanceStatusOK: data.acceptanceStatusOK,
               usedFallback: data.usedFallback,
             },
           }));
           queryClient.invalidateQueries({ queryKey: ['last-file'] });
-          showNotification(data.message, 'success');
+          downloadBase64File(
+            data.fileData,
+            data.downloadFilename || `ticket${ticketNumber}.zip`,
+            data.contentType || 'application/zip'
+          );
+          showNotification(`${data.message}. Файл скачан.`, 'success');
         } else if (data.notReady) {
           setTicketStates((prev) => ({
             ...prev,
@@ -125,7 +130,11 @@ export default function App() {
   const handleDownload = async (ticketNumber) => {
     const state = ticketStates[ticketNumber];
     if (state?.fileData) {
-      downloadBase64File(state.fileData, state.downloadFilename || `ticket${ticketNumber}.zip`, state.contentType);
+      downloadBase64File(
+        state.fileData,
+        state.downloadFilename || `ticket${ticketNumber}.zip`,
+        state.contentType || 'application/zip'
+      );
       showNotification('Файл готов к сохранению', 'success');
       return;
     }
@@ -145,7 +154,11 @@ export default function App() {
             usedFallback: data.usedFallback,
           },
         }));
-        downloadBase64File(data.fileData, data.downloadFilename || `ticket${ticketNumber}.zip`, data.contentType);
+        downloadBase64File(
+          data.fileData,
+          data.downloadFilename || `ticket${ticketNumber}.zip`,
+          data.contentType || 'application/zip'
+        );
         showNotification('Файл готов к сохранению', 'success');
       }
     } catch (error) {

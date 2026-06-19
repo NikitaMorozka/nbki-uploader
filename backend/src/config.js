@@ -12,6 +12,8 @@ const config = {
   nbkiCurlCprocspKeyPath: process.env.NBKI_CURL_CPROCSP_KEY_PATH || '',
   nbkiCurlCprocspCaPath: process.env.NBKI_CURL_CPROCSP_CA_PATH || '',
   nbkiCurlCprocspInsecure: process.env.NBKI_CURL_CPROCSP_INSECURE !== 'false',
+  cryptcpBin: process.env.CRYPTCP_BIN || '/opt/cprocsp/bin/amd64/cryptcp',
+  decryptThumbprint: process.env.DECRYPT_THUMBPRINT || '9ad25cd480e3cd54c4d8da249c355715ebbd059d',
   ticket1PollIntervalMs: parseInt(process.env.TICKET1_POLL_INTERVAL_MS || '60000', 10),
   ticket2PollIntervalMs: parseInt(process.env.TICKET2_POLL_INTERVAL_MS || '300000', 10),
   maxFileSizeMb: parseInt(process.env.MAX_FILE_SIZE_MB || '50', 10),

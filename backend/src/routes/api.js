@@ -135,20 +135,19 @@ router.get('/ticket/:number/file', (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
     }
 
-    const saved = submissionStorage.getSavedTicketFile(ticketNumber);
-    if (!saved) {
+    const prepared = nbkiService.getDecryptedTicketFile(ticketNumber);
+    if (!prepared) {
       return res.status(404).json({ success: false, message: `Квитанция ${ticketNumber} не найдена на сервере` });
     }
 
-    const buffer = fs.readFileSync(saved.filePath);
     res.json({
       success: true,
       ticketNumber,
-      downloadFilename: saved.downloadFilename,
-      contentType: 'application/octet-stream',
-      fileData: buffer.toString('base64'),
-      acceptanceStatusOK: saved.acceptanceStatusOK,
-      usedFallback: saved.usedFallback,
+      downloadFilename: prepared.downloadFilename,
+      contentType: prepared.contentType,
+      fileData: prepared.buffer.toString('base64'),
+      acceptanceStatusOK: prepared.acceptanceStatusOK,
+      usedFallback: prepared.usedFallback,
     });
   } catch (err) {
     next(err);
