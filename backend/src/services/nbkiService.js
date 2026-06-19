@@ -47,7 +47,8 @@ function cleanupFiles(files) {
 
 class NbkiService {
   async transformXmlToEncrypted(xmlPath, originalName) {
-    const workDir = path.dirname(xmlPath);
+    const workDir = path.resolve(path.dirname(xmlPath));
+    const xmlPathResolved = path.resolve(xmlPath);
     const baseName = path.basename(originalName, path.extname(originalName));
     const sigPath = path.join(workDir, `${baseName}.xml.sig`);
     const zipPath = path.join(workDir, `${baseName}.zip`);
@@ -61,10 +62,10 @@ class NbkiService {
       '--enc', 'DER',
       '--ext', 'sig',
       '--detached',
-      '--source-file', xmlPath,
+      '--source-file', xmlPathResolved,
     ], workDir);
 
-    runCommand(config.zipCommand, ['-j', zipPath, xmlPath, sigPath], workDir);
+    runCommand(config.zipCommand, ['-j', zipPath, xmlPathResolved, sigPath], workDir);
 
     runCommand(config.cryptoArmBin, [
       'encrypt',
