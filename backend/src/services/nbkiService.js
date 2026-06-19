@@ -137,27 +137,47 @@ function getDecryptedFilename(filename) {
 }
 
 function decryptTicketFile(encPath, outPath) {
+  const dir = path.resolve(path.dirname(encPath));
+  const encBase = path.basename(path.resolve(encPath));
+  const outBase = path.basename(path.resolve(outPath));
+  const encFull = path.join(dir, encBase);
+
+  if (!fs.existsSync(encFull)) {
+    throw new Error(`Файл для расшифровки не найден: ${encFull}`);
+  }
+
   runCommand(config.cryptcpBin, [
     '-decr',
     '-thumbprint', config.decryptThumbprint,
-    encPath,
-    outPath,
-  ], path.dirname(encPath));
+    encBase,
+    outBase,
+  ], dir);
 }
 
-function prepareTicketDownload(rawPath, rawFilename) {
+function prepareTicketDownload(rawPath, rawFilename, ticketNumber = null) {
+  const rawPathResolved = path.resolve(rawPath);
+
+  if (!fs.existsSync(rawPathResolved)) {
+    throw new Error(`Файл не найден: ${rawPathResolved}`);
+  }
+
   if (!rawFilename.toLowerCase().endsWith('.enc')) {
-    const buffer = fs.readFileSync(rawPath);
+    const buffer = fs.readFileSync(rawPathResolved);
     return {
       buffer,
       downloadFilename: rawFilename,
       wasDecrypted: false,
+      zipPath: null,
     };
   }
 
   const zipFilename = getDecryptedFilename(rawFilename);
-  const zipPath = path.join(path.dirname(rawPath), zipFilename);
-  decryptTicketFile(rawPath, zipPath);
+  const dir = path.dirname(rawPathResolved);
+  const zipPath = ticketNumber != null
+    ? path.join(dir, `ticket${ticketNumber}_${zipFilename}`)
+    : path.join(dir, zipFilename);
+
+  decryptTicketFile(rawPathResolved, zipPath);
 
   return {
     buffer: fs.readFileSync(zipPath),
@@ -342,12 +362,7 @@ class NbkiService {
 
     if (response.status === 200 && response.data) {
       const rawPath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
-      const prepared = prepareTicketDownload(rawPath, downloadFilename);
-
-      if (prepared.wasDecrypted && prepared.zipPath) {
-        submissionStorage.saveTicketFile(ticketNumber, prepared.buffer, prepared.downloadFilename);
-        cleanupFiles([prepared.zipPath]);
-      }
+      const prepared = prepareTicketDownload(rawPath, downloadFilename, ticketNumber);
 
       const acceptanceStatusOK =
         ticketNumber === 1 ? hasAcceptanceStatusOK(prepared.buffer) : null;
@@ -401,7 +416,7 @@ class NbkiService {
 
     if (!saved.isEncrypted) {
       return {
-        buffer: fs.readFileSync(saved.filePath),
+        buffer: fs.readFileSync(path.resolve(saved.filePath)),
         downloadFilename: saved.downloadFilename,
         acceptanceStatusOK: saved.acceptanceStatusOK,
         usedFallback: saved.usedFallback,
@@ -409,7 +424,7 @@ class NbkiService {
       };
     }
 
-    const prepared = prepareTicketDownload(saved.filePath, saved.rawDownloadFilename);
+    const prepared = prepareTicketDownload(saved.filePath, saved.rawDownloadFilename, ticketNumber);
     return {
       buffer: prepared.buffer,
       downloadFilename: prepared.downloadFilename,

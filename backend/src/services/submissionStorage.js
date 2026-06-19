@@ -143,7 +143,7 @@ class SubmissionStorageService {
   saveTicketFile(ticketNumber, buffer, filename) {
     const filePath = path.join(this.ticketsDir, `ticket${ticketNumber}_${filename}`);
     fs.writeFileSync(filePath, buffer);
-    return filePath;
+    return path.resolve(filePath);
   }
 
   getSavedTicketFile(ticketNumber) {
@@ -154,7 +154,7 @@ class SubmissionStorageService {
     }
 
     const zipFilename = ticket.downloadFilename;
-    const zipPath = path.join(this.ticketsDir, `ticket${ticketNumber}_${zipFilename}`);
+    const zipPath = path.resolve(path.join(this.ticketsDir, `ticket${ticketNumber}_${zipFilename}`));
     if (fs.existsSync(zipPath)) {
       return {
         filePath: zipPath,
@@ -167,7 +167,7 @@ class SubmissionStorageService {
     }
 
     const rawFilename = ticket.rawDownloadFilename || zipFilename;
-    const rawPath = path.join(this.ticketsDir, `ticket${ticketNumber}_${rawFilename}`);
+    const rawPath = path.resolve(path.join(this.ticketsDir, `ticket${ticketNumber}_${rawFilename}`));
     if (!fs.existsSync(rawPath)) {
       return null;
     }
