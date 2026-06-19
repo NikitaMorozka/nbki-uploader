@@ -75,6 +75,25 @@ router.get('/ticket/:number', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Нет последнего отправленного файла. Сначала отправьте XML.' });
     }
 
+    const pollCheck = submissionStorage.canPollTicket(ticketNumber);
+    if (!pollCheck.allowed) {
+      if (pollCheck.retryAfterSec) {
+        const err = new Error(pollCheck.reason);
+        err.status = 429;
+        err.code = 'POLL_RATE_LIMIT';
+        err.retryAfterSec = pollCheck.retryAfterSec;
+        throw err;
+      }
+      return res.status(400).json({
+        success: false,
+        message: pollCheck.reason,
+        code: 'POLL_FORBIDDEN',
+        submission: submissionStorage.getState(),
+      });
+    }
+
+    submissionStorage.recordPoll(ticketNumber);
+
     const result = await nbkiService.fetchTicket(lastFile, ticketNumber);
 
     const payload = {
@@ -104,6 +123,33 @@ router.get('/ticket/:number', async (req, res, next) => {
     }
 
     res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ticket/:number/file', (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.number, 10);
+    if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
+    }
+
+    const saved = submissionStorage.getSavedTicketFile(ticketNumber);
+    if (!saved) {
+      return res.status(404).json({ success: false, message: `Квитанция ${ticketNumber} не найдена на сервере` });
+    }
+
+    const buffer = fs.readFileSync(saved.filePath);
+    res.json({
+      success: true,
+      ticketNumber,
+      downloadFilename: saved.downloadFilename,
+      contentType: 'application/octet-stream',
+      fileData: buffer.toString('base64'),
+      acceptanceStatusOK: saved.acceptanceStatusOK,
+      usedFallback: saved.usedFallback,
+    });
   } catch (err) {
     next(err);
   }

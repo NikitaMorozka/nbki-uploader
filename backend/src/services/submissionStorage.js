@@ -143,6 +143,26 @@ class SubmissionStorageService {
     fs.writeFileSync(filePath, buffer);
     return filePath;
   }
+
+  getSavedTicketFile(ticketNumber) {
+    const state = this._read();
+    const ticket = state?.tickets?.[ticketNumber];
+    if (!ticket?.downloadedAt || !ticket.downloadFilename) {
+      return null;
+    }
+
+    const filePath = path.join(this.ticketsDir, `ticket${ticketNumber}_${ticket.downloadFilename}`);
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+
+    return {
+      filePath,
+      downloadFilename: ticket.downloadFilename,
+      acceptanceStatusOK: ticket.acceptanceStatusOK,
+      usedFallback: ticket.usedFallback,
+    };
+  }
 }
 
 module.exports = new SubmissionStorageService();

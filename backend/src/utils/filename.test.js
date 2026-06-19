@@ -37,4 +37,21 @@ assert(
   `xml ticket1 fallback: got ${tx1.fallback}`
 );
 
+const encFile = '0001BB_20260101_153601.zip.enc';
+const te1 = buildTicketFilenames(encFile, 1);
+assert(
+  te1.primary === '0001BB_20260101_153601_ticket1.zip.enc',
+  `enc ticket1 primary: got ${te1.primary}`
+);
+assert(
+  te1.fallback === '0001BB_20260101_153601_ticket1.zip',
+  `enc ticket1 fallback: got ${te1.fallback}`
+);
+
+const te2 = buildTicketFilenames('0001BB000001_20260101_102711.zip.enc', 2);
+assert(
+  te2.primary === '0001BB000001_20260101_102711_ticket2.zip.enc',
+  `enc ticket2 primary: got ${te2.primary}`
+);
+
 console.log('Все тесты filename пройдены успешно');

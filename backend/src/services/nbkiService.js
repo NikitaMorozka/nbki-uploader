@@ -48,6 +48,9 @@ function cleanupFiles(files) {
 function createNbkiCurlCprocspArgs(url, encPath) {
   const args = [];
 
+  if (config.nbkiCurlCprocspInsecure) {
+    args.push('--insecure');
+  }
   if (config.nbkiCurlCprocspCert) {
     args.push('--cert', config.nbkiCurlCprocspCert);
   }
@@ -60,6 +63,7 @@ function createNbkiCurlCprocspArgs(url, encPath) {
 
   args.push('-F', `file=@${encPath}`);
   args.push('-F', `pathnm=${config.nbkiUploadPathnm}`);
+  args.push('-X', 'POST');
   args.push('--silent', '--show-error');
   args.push(url);
   return args;

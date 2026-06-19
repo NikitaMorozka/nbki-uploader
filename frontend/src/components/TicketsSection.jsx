@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Box,
   Button,
@@ -27,13 +28,27 @@ function TicketStatus({ status }) {
           <Chip label="acceptanceStatusOK" color="success" variant="outlined" size="small" />
         )}
         {status.usedFallback && (
-          <Chip label="fallback URL" size="small" variant="outlined" />
+          <Chip label="fallback URL (.zip)" size="small" variant="outlined" />
         )}
       </Stack>
     );
   }
   if (status.notReady) {
     return <Chip icon={<InfoIcon />} label="404 — ещё не готово" color="warning" size="small" />;
+  }
+  if (status.rateLimited) {
+    return (
+      <Chip
+        icon={<InfoIcon />}
+        label={
+          status.retryAfterSec
+            ? `Опрос через ${status.retryAfterSec} сек`
+            : 'Слишком частый опрос'
+        }
+        color="warning"
+        size="small"
+      />
+    );
   }
   if (status.error) {
     return (
@@ -48,6 +63,13 @@ function TicketStatus({ status }) {
   return null;
 }
 
+function getPollCooldownSec(stored, intervalMs, nowMs) {
+  if (!stored?.lastPollAt || stored?.downloadedAt) return 0;
+  const elapsed = nowMs - new Date(stored.lastPollAt).getTime();
+  if (elapsed >= intervalMs) return 0;
+  return Math.ceil((intervalMs - elapsed) / 1000);
+}
+
 export default function TicketsSection({
   ticketCount,
   enabled,
@@ -57,9 +79,17 @@ export default function TicketsSection({
   onFetchTicket,
   onDownload,
 }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
   const ticket1 = submission?.tickets?.[1];
   const ticket2Allowed = ticket1?.downloadedAt && ticket1?.acceptanceStatusOK;
+  const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 60000;
+  const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 300000;
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <Card>
@@ -69,9 +99,10 @@ export default function TicketsSection({
         </Typography>
 
         <Alert severity="info" sx={{ mb: 2 }}>
-          Квитанция 1: опрос не чаще 1 раза в{' '}
-          {(pollIntervals?.ticket1Ms ?? 60000) / 60000} мин. Квитанция 2: не чаще 1 раза в{' '}
-          {(pollIntervals?.ticket2Ms ?? 300000) / 60000} мин, только после acceptanceStatusOK в
+          Квитанция 1: при каждом опросе проверяются оба URL (с расширением исходного файла и
+          без шифрования <code>_ticket1.zip</code>), не чаще 1 раза в{' '}
+          {ticket1IntervalMs / 60000} мин. Квитанция 2: не чаще 1 раза в{' '}
+          {ticket2IntervalMs / 60000} мин, только после <code>acceptanceStatusOK</code> в
           квитанции 1.
         </Alert>
 
@@ -86,11 +117,15 @@ export default function TicketsSection({
             const state = ticketStates[num] || {};
             const stored = submission?.tickets?.[num];
             const alreadyDownloaded = Boolean(stored?.downloadedAt);
+            const intervalMs = num === 1 ? ticket1IntervalMs : ticket2IntervalMs;
+            const cooldownSec = getPollCooldownSec(stored, intervalMs, nowMs);
             const disabledReason =
               num === 2 && !ticket2Allowed
                 ? !ticket1?.downloadedAt
                   ? 'Сначала получите квитанцию 1'
                   : 'Нет acceptanceStatusOK в квитанции 1'
+                : cooldownSec > 0
+                ? `Повторный опрос через ${cooldownSec} сек`
                 : null;
 
             return (
@@ -117,7 +152,13 @@ export default function TicketsSection({
                     )
                   }
                   onClick={() => onFetchTicket(num)}
-                  disabled={!enabled || state.loading || alreadyDownloaded || Boolean(disabledReason)}
+                  disabled={
+                    !enabled ||
+                    state.loading ||
+                    alreadyDownloaded ||
+                    Boolean(disabledReason && num === 2) ||
+                    cooldownSec > 0
+                  }
                   title={disabledReason || (alreadyDownloaded ? 'Уже получено' : '')}
                 >
                   Получить квитанцию {num}
@@ -125,13 +166,17 @@ export default function TicketsSection({
 
                 <TicketStatus status={state} />
 
-                {disabledReason && enabled && (
+                {alreadyDownloaded && !state.success && (
+                  <Chip icon={<CheckCircleIcon />} label="Сохранено на сервере" color="success" size="small" />
+                )}
+
+                {disabledReason && enabled && !alreadyDownloaded && (
                   <Typography variant="caption" color="text.secondary">
                     {disabledReason}
                   </Typography>
                 )}
 
-                {(state.success || alreadyDownloaded) && state.fileData && (
+                {(state.success || alreadyDownloaded) && (
                   <Button
                     variant="outlined"
                     size="small"

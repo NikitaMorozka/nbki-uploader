@@ -4,7 +4,7 @@ import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
 import TicketsSection from './components/TicketsSection';
 import ErrorAlert from './components/ErrorAlert';
-import { uploadFile, fetchTicket, getLastFile, getConfig, parseApiError } from './api/client';
+import { uploadFile, fetchTicket, fetchTicketFile, getLastFile, getConfig, parseApiError } from './api/client';
 import { downloadBase64File } from './utils/download';
 
 export default function App() {
@@ -91,6 +91,7 @@ export default function App() {
             ...prev,
             [ticketNumber]: { loading: false, notReady: true },
           }));
+          queryClient.invalidateQueries({ queryKey: ['last-file'] });
           showNotification(data.message, 'warning');
         } else {
           const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
@@ -100,6 +101,19 @@ export default function App() {
         }
       } catch (error) {
         const err = parseApiError(error);
+        if (err.code === 'POLL_RATE_LIMIT') {
+          setTicketStates((prev) => ({
+            ...prev,
+            [ticketNumber]: {
+              loading: false,
+              rateLimited: true,
+              retryAfterSec: err.retryAfterSec ?? null,
+            },
+          }));
+          queryClient.invalidateQueries({ queryKey: ['last-file'] });
+          showNotification(err.message, 'warning');
+          return;
+        }
         setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: false, error: err } }));
         setGlobalError(err);
         showNotification(err.message, 'error');
@@ -108,11 +122,36 @@ export default function App() {
     [queryClient]
   );
 
-  const handleDownload = (ticketNumber) => {
+  const handleDownload = async (ticketNumber) => {
     const state = ticketStates[ticketNumber];
-    if (!state?.fileData) return;
-    downloadBase64File(state.fileData, state.downloadFilename || `ticket${ticketNumber}.zip`, state.contentType);
-    showNotification('Файл готов к сохранению', 'success');
+    if (state?.fileData) {
+      downloadBase64File(state.fileData, state.downloadFilename || `ticket${ticketNumber}.zip`, state.contentType);
+      showNotification('Файл готов к сохранению', 'success');
+      return;
+    }
+
+    try {
+      const data = await fetchTicketFile(ticketNumber);
+      if (data.success && data.fileData) {
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: {
+            ...prev[ticketNumber],
+            success: true,
+            fileData: data.fileData,
+            downloadFilename: data.downloadFilename,
+            contentType: data.contentType,
+            acceptanceStatusOK: data.acceptanceStatusOK,
+            usedFallback: data.usedFallback,
+          },
+        }));
+        downloadBase64File(data.fileData, data.downloadFilename || `ticket${ticketNumber}.zip`, data.contentType);
+        showNotification('Файл готов к сохранению', 'success');
+      }
+    } catch (error) {
+      const err = parseApiError(error);
+      showNotification(err.message, 'error');
+    }
   };
 
   return (

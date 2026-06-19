@@ -14,6 +14,7 @@ export function parseApiError(error) {
       message: data.message ?? 'Ошибка запроса',
       body: data.body ?? null,
       code: data.code ?? null,
+      retryAfterSec: data.retryAfterSec ?? null,
     };
   }
 
@@ -47,6 +48,11 @@ export async function uploadFile(file) {
 
 export async function fetchTicket(ticketNumber) {
   const { data } = await api.get(`/ticket/${ticketNumber}`);
+  return data;
+}
+
+export async function fetchTicketFile(ticketNumber) {
+  const { data } = await api.get(`/ticket/${ticketNumber}/file`);
   return data;
 }
 
