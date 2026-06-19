@@ -45,6 +45,54 @@ function cleanupFiles(files) {
   }
 }
 
+function createNbkiCurlCprocspArgs(url, encPath) {
+  const args = [];
+
+  if (config.nbkiCurlCprocspCert) {
+    args.push('--cert', config.nbkiCurlCprocspCert);
+  }
+  if (config.nbkiCurlCprocspKeyPath) {
+    args.push('--key', config.nbkiCurlCprocspKeyPath);
+  }
+  if (config.nbkiCurlCprocspCaPath) {
+    args.push('--cacert', config.nbkiCurlCprocspCaPath);
+  }
+
+  args.push('-F', `file=@${encPath}`);
+  args.push('-F', `pathnm=${config.nbkiUploadPathnm}`);
+  args.push('--silent', '--show-error');
+  args.push(url);
+  return args;
+}
+
+function runCurlCprocspUpload(url, encPath) {
+  if (!config.nbkiCurlCprocspCert && !config.nbkiCurlCprocspKeyPath) {
+    throw new Error('Для curl-cprocsp не указан сертификат клиента: NBKI_CURL_CPROCSP_CERT или NBKI_CURL_CPROCSP_KEY_PATH.');
+  }
+
+  const args = createNbkiCurlCprocspArgs(url, encPath);
+  logger.info('Выполнение curl-cprocsp', { command: config.nbkiCurlCprocspCommand, args });
+
+  const result = spawnSync(config.nbkiCurlCprocspCommand, args, {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: config.requestTimeoutMs,
+  });
+
+  if (result.error) {
+    throw new Error(`curl-cprocsp не выполнен: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || '').trim();
+    const stdout = String(result.stdout || '').trim();
+    throw new Error(
+      `curl-cprocsp ${config.nbkiCurlCprocspCommand} завершился с кодом ${result.status}. ${stderr || stdout}`
+    );
+  }
+
+  return String(result.stdout || '').trim();
+}
+
 class NbkiService {
   async transformXmlToEncrypted(xmlPath, originalName) {
     const workDir = path.resolve(path.dirname(xmlPath));
@@ -80,6 +128,18 @@ class NbkiService {
 
   async uploadEncryptedFile(encPath) {
     const url = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+
+    if (config.useNbkiCurlCprocsp) {
+      const stdout = runCurlCprocspUpload(url, encPath);
+      return {
+        status: 200,
+        statusText: 'OK',
+        body: stdout,
+        success: true,
+        headers: {},
+      };
+    }
+
     const form = new FormData();
     form.append('file', fs.createReadStream(encPath), path.basename(encPath));
     form.append('pathnm', config.nbkiUploadPathnm);
