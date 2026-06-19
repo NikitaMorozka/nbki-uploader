@@ -5,10 +5,6 @@ const api = axios.create({
   timeout: 120000,
 });
 
-/**
- * Извлекает структурированную ошибку из ответа axios.
- * Используется централизованным обработчиком на frontend.
- */
 export function parseApiError(error) {
   if (error.response?.data) {
     const data = error.response.data;
@@ -61,34 +57,6 @@ export async function getLastFile() {
 
 export async function getConfig() {
   const { data } = await api.get('/config');
-  return data;
-}
-
-export async function getCertificates() {
-  const { data } = await api.get('/certificates');
-  return data;
-}
-
-export async function getReadiness() {
-  try {
-    const { data } = await api.get('/readiness');
-    return data;
-  } catch (error) {
-    if (error.response?.data?.checks) return error.response.data;
-    throw error;
-  }
-}
-
-export async function uploadCertificate(type, file, passphrase = '') {
-  const formData = new FormData();
-  formData.append('file', file);
-  if (type === 'mtls' && passphrase) {
-    formData.append('passphrase', passphrase);
-  }
-  const url = type === 'mtls' ? '/certificates/mtls' : `/certificates/${type}`;
-  const { data } = await api.post(url, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
   return data;
 }
 

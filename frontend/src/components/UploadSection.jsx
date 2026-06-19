@@ -29,7 +29,7 @@ export default function UploadSection({
         </Typography>
 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Форматы: XML, ZIP, P7M, P7S, ENC (в т.ч. .zip.p7m)
+          Формат: XML
         </Typography>
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center', mb: 2 }}>
@@ -37,7 +37,7 @@ export default function UploadSection({
             ref={inputRef}
             type="file"
             hidden
-            accept=".xml,.zip,.p7m,.p7s,.enc,application/xml,text/xml"
+            accept=".xml,application/xml,text/xml"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) onFileSelect(file);

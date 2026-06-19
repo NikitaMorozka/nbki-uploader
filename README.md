@@ -1,178 +1,66 @@
-# НБКИ Uploader
+# NBKI Uploader
 
-WEB-приложение для отправки файлов в НБКИ и получения квитанций (ticket1, ticket2 и далее).
+Минимальное web-приложение для отправки XML в НБКИ и получения квитанций.
 
-**Стек:** React + Material UI + TanStack Query | Node.js + Express + Winston
+## Стек
+- Backend: Node.js + Express
+- Frontend: React + Vite + MUI
 
-> **Развёртывание на Ubuntu + Docker:** [DEPLOY.md](./DEPLOY.md)  
-> **Архитектура промышленного решения:** [README-ARCHITECTURE.md](./README-ARCHITECTURE.md)
+## Структура
+- `backend/` — API для загрузки XML и загрузки квитанций
+- `frontend/` — UI для отправки файла и управления квитанциями
 
-Приложение **запускается сразу**, но **ждёт корректные сертификаты** — отправка в НБКИ разблокируется только при `ready: true` (КриптоПро curl + 2-сторонняя аутентификация).
+## Быстрый старт
 
-> **Установка сертификатов (Linux):** [cert/CERT-SETUP.md](./cert/CERT-SETUP.md)
+1. Установите зависимости backend:
+   ```bash
+   cd backend
+   npm install
+   npm run dev
+   ```
 
----
+2. Установите зависимости frontend:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-## Возможности
+3. Откройте frontend в браузере:
+   `http://localhost:5173`
 
-- Отправка файлов в НБКИ через backend-прокси (без прямых запросов из браузера)
-- Сохранение имени последнего файла в `last-uploaded-file.txt`
-- Получение квитанций с автоматическим fallback при HTTP 404
-- Расширяемое количество квитанций через `TICKET_COUNT`
-- Централизованная обработка ошибок с отображением статуса и тела ответа
-- Журнал действий на странице
-- Аудит-логирование на backend (Winston)
+4. По умолчанию frontend делает запросы к API на `http://localhost:3001/api`.
 
----
+## Конфигурация
 
-## Структура проекта
+Скопируйте `.env.example` в `.env` и настройте параметры при необходимости.
 
-```
-nbki-uploader/
-├── backend/          # Node.js + Express API
-├── frontend/         # React + Material UI
-├── nginx/            # Конфигурация Nginx для DMZ
-├── docker-compose.yml
-├── .env.example
-└── README.md
-```
-
----
-
-## API Endpoints
-
-| Метод | Путь | Описание |
-|-------|------|----------|
-| POST | `/api/upload` | Отправка файла в НБКИ |
-| GET | `/api/ticket/:number` | Получение квитанции (1, 2, …) |
-| GET | `/api/last-file` | Имя последнего отправленного файла |
-| GET | `/api/readiness` | Готовность к отправке в НБКИ |
-| GET | `/api/certificates` | Статус загруженных сертификатов |
-| POST | `/api/certificates/mtls` | Загрузка контейнера `.pfx` / `.p12` |
-| POST | `/api/certificates/:type` | Загрузка сертификата `.cer` (`ca`, `sign`, `encrypt`) |
-| GET | `/api/config` | Публичная конфигурация frontend |
-| GET | `/health` | Проверка состояния backend |
-
----
-
-## Быстрый старт (Docker)
-
-```bash
-# 1. Клонировать / перейти в директорию проекта
-cd nbki-uploader
-
-# 2. Создать файл окружения
-cp .env.example .env
-
-# 3. Запустить все сервисы
-docker compose up --build -d
-
-# 4. Открыть в браузере
-open http://localhost:8080
-```
-
----
-
-## Локальная разработка
-
-### Backend
-
-```bash
-cd backend
-cp ../.env.example .env
-npm install
-npm run dev
-```
-
-Backend будет доступен на `http://localhost:3001`.
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Frontend будет доступен на `http://localhost:5173` (прокси `/api` → backend).
-
----
-
-## Развёртывание в DMZ банка
-
-1. Настройте `.env` с актуальными URL НБКИ.
-2. Убедитесь, что сервер в DMZ имеет сетевой доступ к `reports.demo.nbki.ru`.
-3. Загрузите сертификаты `.cer` через WEB-интерфейс (CA, подпись, шифрование).
-4. Запустите через Docker Compose — Nginx выступает единой точкой входа.
-5. При необходимости настройте TLS на внешнем Nginx/Apache перед контейнером.
-
-### Прокси через внешний Nginx
-
-```nginx
-location /nbki/ {
-    proxy_pass http://<dmz-server>:8080/;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    client_max_body_size 50m;
-    proxy_read_timeout 120s;
-}
-```
-
----
-
-## Добавление квитанции N
-
-Увеличьте переменную окружения:
-
+Пример:
 ```env
-TICKET_COUNT=3
+PORT=3001
+DATA_DIR=./data
+NBKI_BASE_URL=https://reports.demo.nbki.ru
+NBKI_UPLOAD_PATH=/inout/uploadGUTDF.html
+NBKI_UPLOAD_PATHNM=uploadGUTDF
+NBKI_OUT_PATH=/inout/outGUTDF
+CRYPTOARM_BIN=/opt/cryptoarm/cryptoarm
+SIGN_CERT=031EC3C20008B3EEBC4D8DBE6256BC75C5
+ENCRYPT_CERT=03BB49C30008B367834EC1D8E76537053E
+TSP_URL=http://qs.cryptopro.ru/tsp/tsp.srf
+ZIP_COMMAND=zip
+MAX_FILE_SIZE_MB=50
+REQUEST_TIMEOUT_MS=120000
+COMMAND_TIMEOUT_MS=120000
+TICKET_COUNT=2
+LAST_UPLOADED_FILE=last-uploaded-file.txt
 ```
 
-Перезапустите backend. На frontend автоматически появится кнопка «Получить квитанцию 3» без изменения кода.
+## Запуск
+- Backend: `cd backend && npm run dev`
+- Frontend: `cd frontend && npm run dev`
 
----
+## Описание
 
-## Логика формирования URL квитанций
+Backend принимает XML, подписывает, архивирует и шифрует его командой CryptoArm, отправляет в НБКИ и сохраняет имя последнего файла.
 
-Для файла `0001BB000001_20260101_181215.zip.p7m`:
-
-1. **Primary:** `0001BB000001_20260101_181215_ticket1.zip.p7m`
-2. **Fallback (при 404):** `0001BB000001_20260101_181215_ticket1.zip`
-
----
-
-## Сертификаты и КриптоПро
-
-`reports.demo.nbki.ru` требует **ГОСТ HTTPS** и **2-стороннюю аутентификацию** (п. 6.3 требований НБКИ).
-
-### Быстрая настройка
-
-1. Файлы НБКИ лежат в папке **`cert/`** репозитория.
-2. На Ubuntu-хосте: `sudo ./scripts/setup-certs-linux.sh`
-3. `docker compose up -d`
-4. Проверка: `http://localhost:8080/api/readiness`
-
-Подробная пошаговая инструкция: **[cert/CERT-SETUP.md](./cert/CERT-SETUP.md)**
-
-Запросы к НБКИ идут через `/opt/cprocsp/bin/amd64/curl`, не через Node.js.
-Ручная загрузка через WEB — только запасной вариант.
-
----
-
-Модуль `backend/src/services/fileStorage.js` реализует абстракцию хранилища. Для перехода на БД достаточно заменить методы `saveLastUploadedFile` и `getLastUploadedFile` на запросы к СУБД, не меняя маршруты и frontend.
-
----
-
-## Безопасность
-
-- Все обращения к НБКИ выполняются только через backend
-- URL НБКИ вынесены в переменные окружения
-- Ограничение размера загружаемых файлов (`MAX_FILE_SIZE_MB`)
-- Аудит запросов в `data/logs/audit.log`
-- Ошибки в `data/logs/error.log`
-
----
-
-## Лицензия
-
-Внутреннее использование банка.
+Frontend позволяет выбрать XML, отправить его и получить квитанции с автоматическим fallback на `.zip` при 404.

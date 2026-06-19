@@ -61,9 +61,8 @@ function errorHandler(err, req, res, _next) {
 
   if (err.code === 'EPROTO' || err.code === 'ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE') {
     payload.message =
-      'Ошибка TLS/SSL: сервер reports.demo.nbki.ru требует ГОСТ-шифрование и сертификат testbank2025. ' +
-      'Стандартный Node.js это не поддерживает — экспортируйте контейнер из КриптоПро как .pfx, загрузите через WEB ' +
-      'и установите КриптоПро CSP на сервер (NBKI_CURL_BIN=/opt/cprocsp/bin/curl).';
+      'Ошибка TLS/SSL при подключении к reports.demo.nbki.ru. ' +
+      'Это может означать, что сервер требует ГОСТ/TLS mTLS, а текущая среда не поддерживает нужные сертификаты.';
     payload.status = 0;
   }
 
@@ -79,8 +78,8 @@ function errorHandler(err, req, res, _next) {
     rawMessage.includes('digital envelope routines')
   ) {
     payload.message =
-      'Ошибка чтения сертификата: неверный формат .cer или ключ. ' +
-      'Загрузите сертификат повторно (PEM/DER/PKCS#7). Для mTLS укажите NBKI_CLIENT_KEY с файлом .key, не .cer.';
+      'Ошибка чтения сертификата: неверный формат файла. ' +
+      'Проверьте формат сертификата/ключа и используйте поддерживаемый PEM/DER/PKCS#7 файл.';
     payload.status = 0;
   }
 
@@ -91,8 +90,8 @@ function errorHandler(err, req, res, _next) {
 
   if (err.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || err.code === 'SELF_SIGNED_CERT_IN_CHAIN') {
     payload.message =
-      'Сервер НБКИ использует сертификат, не доверенный системой. Укажите NBKI_CA_CERT или ' +
-      'временно NBKI_TLS_REJECT_UNAUTHORIZED=false для тестовой среды.';
+      'Сервер НБКИ использует сертификат, не доверенный системой. ' +
+      'Добавьте доверенный сертификат CA или используйте корректный цепочку сертификатов.';
     payload.status = 0;
   }
 

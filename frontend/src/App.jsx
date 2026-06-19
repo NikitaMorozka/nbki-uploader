@@ -2,44 +2,22 @@ import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
-import CertificatesSection from './components/CertificatesSection';
-import ReadinessBanner from './components/ReadinessBanner';
 import TicketsSection from './components/TicketsSection';
-import ActivityLog from './components/ActivityLog';
 import ErrorAlert from './components/ErrorAlert';
-import {
-  uploadFile,
-  fetchTicket,
-  getLastFile,
-  getConfig,
-  getCertificates,
-  getReadiness,
-  uploadCertificate,
-  parseApiError,
-} from './api/client';
-import { useActivityLog } from './hooks/useActivityLog';
+import { uploadFile, fetchTicket, getLastFile, getConfig, parseApiError } from './api/client';
 import { downloadBase64File } from './utils/download';
 
 export default function App() {
   const queryClient = useQueryClient();
-  const { entries, addLog } = useActivityLog();
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
-  const [uploadingCertType, setUploadingCertType] = useState(null);
 
   const { data: config } = useQuery({ queryKey: ['config'], queryFn: getConfig, refetchInterval: 30000 });
   const { data: lastFileData } = useQuery({ queryKey: ['last-file'], queryFn: getLastFile });
-  const { data: certsData } = useQuery({ queryKey: ['certificates'], queryFn: getCertificates, refetchInterval: 15000 });
-  const { data: readiness } = useQuery({
-    queryKey: ['readiness'],
-    queryFn: getReadiness,
-    refetchInterval: 10000,
-    retry: false,
-  });
 
   const lastUploadedFile = lastFileData?.filename ?? null;
   const ticketCount = config?.ticketCount ?? 2;
@@ -51,15 +29,12 @@ export default function App() {
 
   const handleFileSelect = (file) => {
     const name = file.name.toLowerCase();
-    const allowed = ['.xml', '.zip', '.p7m', '.p7s', '.enc'];
-    const ok = allowed.some((ext) => name.endsWith(ext));
-    if (!ok) {
-      showNotification(`Допустимые форматы: ${allowed.join(', ')}`, 'error');
+    if (!name.endsWith('.xml')) {
+      showNotification('Допустим только XML-файл', 'error');
       return;
     }
     setSelectedFile(file);
     setGlobalError(null);
-    addLog('info', `Файл выбран: ${file.name}`);
   };
 
   const uploadMutation = useMutation({
@@ -69,20 +44,17 @@ export default function App() {
         setUploadSuccess(true);
         setTicketStates({});
         queryClient.invalidateQueries({ queryKey: ['last-file'] });
-        addLog('upload', `Файл отправлен: ${data.filename}`);
-        showNotification(data.message, 'success');
+        showNotification('Файл отправлен в БКИ', 'success');
         setGlobalError(null);
       } else {
         const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
         setGlobalError(err);
-        addLog('error', `Ошибка отправки: ${data.message}`, err);
         showNotification(data.message, 'error');
       }
     },
     onError: (error) => {
       const err = parseApiError(error);
       setGlobalError(err);
-      addLog('error', `Ошибка отправки: ${err.message}`, err);
       showNotification(err.message, 'error');
     },
   });
@@ -92,47 +64,10 @@ export default function App() {
     uploadMutation.mutate(selectedFile);
   };
 
-  const handleCertUpload = async (type, file, passphrase = '') => {
-    const name = file.name.toLowerCase();
-    if (type === 'mtls') {
-      if (!name.endsWith('.pfx') && !name.endsWith('.p12')) {
-        showNotification('Контейнер mTLS: только .pfx или .p12', 'error');
-        return;
-      }
-    } else if (!name.endsWith('.cer')) {
-      showNotification('Допустим только формат .cer', 'error');
-      return;
-    }
-
-    setUploadingCertType(type);
-    setGlobalError(null);
-    addLog('info', `Загрузка: ${file.name}`);
-
-    try {
-      const data = await uploadCertificate(type, file, passphrase);
-      if (data.success) {
-        queryClient.invalidateQueries({ queryKey: ['certificates'] });
-        queryClient.invalidateQueries({ queryKey: ['readiness'] });
-        queryClient.invalidateQueries({ queryKey: ['config'] });
-        addLog('success', data.message);
-        showNotification(data.message, 'success');
-      } else {
-        showNotification(data.message, 'error');
-      }
-    } catch (error) {
-      const err = parseApiError(error);
-      setGlobalError(err);
-      showNotification(err.message, 'error');
-    } finally {
-      setUploadingCertType(null);
-    }
-  };
-
   const handleFetchTicket = useCallback(
     async (ticketNumber) => {
       setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: true } }));
       setGlobalError(null);
-      addLog('ticket', `Запрос квитанции ${ticketNumber}`);
 
       try {
         const data = await fetchTicket(ticketNumber);
@@ -150,14 +85,12 @@ export default function App() {
             },
           }));
           queryClient.invalidateQueries({ queryKey: ['last-file'] });
-          addLog('success', `Квитанция ${ticketNumber} получена`);
           showNotification(data.message, 'success');
         } else if (data.notReady) {
           setTicketStates((prev) => ({
             ...prev,
             [ticketNumber]: { loading: false, notReady: true },
           }));
-          addLog('info', `Квитанция ${ticketNumber}: ещё не готова (404)`);
           showNotification(data.message, 'warning');
         } else {
           const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
@@ -172,14 +105,13 @@ export default function App() {
         showNotification(err.message, 'error');
       }
     },
-    [addLog, queryClient]
+    [queryClient]
   );
 
   const handleDownload = (ticketNumber) => {
     const state = ticketStates[ticketNumber];
     if (!state?.fileData) return;
     downloadBase64File(state.fileData, state.downloadFilename || `ticket${ticketNumber}.zip`, state.contentType);
-    addLog('download', `Скачивание квитанции ${ticketNumber}`);
     showNotification('Файл готов к сохранению', 'success');
   };
 
@@ -187,23 +119,15 @@ export default function App() {
     <Box sx={{ minHeight: '100vh', py: 4 }}>
       <Container maxWidth="md">
         <Typography variant="h4" align="center" gutterBottom color="primary">
-          НБКИ — Отправка файлов
+          НБКИ — Отправка XML и получение квитанций
         </Typography>
         <Typography variant="body1" align="center" color="text.secondary" sx={{ mb: 3 }}>
-          Загрузка отчётов и получение квитанций
+          Загрузите XML, отправьте его в БКИ и получайте квитанции.
         </Typography>
 
-        <ReadinessBanner readiness={readiness} />
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <CertificatesSection
-            certificates={certsData?.certificates}
-            readiness={readiness}
-            onUpload={handleCertUpload}
-            uploadingType={uploadingCertType}
-          />
-
           <UploadSection
             selectedFile={selectedFile}
             onFileSelect={handleFileSelect}
@@ -225,8 +149,6 @@ export default function App() {
             onFetchTicket={handleFetchTicket}
             onDownload={handleDownload}
           />
-
-          <ActivityLog entries={entries} />
         </Box>
       </Container>
 

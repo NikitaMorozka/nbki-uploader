@@ -1,121 +1,189 @@
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const axios = require('axios');
+const FormData = require('form-data');
 const config = require('../config');
 const logger = require('../logger');
-const curlTransport = require('./nbkiCurlTransport');
-const { invalidateCertCache } = require('./cryptoProvision');
 const submissionStorage = require('./submissionStorage');
 const { buildTicketFilenames } = require('../utils/filename');
-const { parseUploadResponse } = require('../utils/parseUploadResponse');
 const { hasAcceptanceStatusOK } = require('../utils/parseTicketXml');
 
+function runCommand(command, args, cwd) {
+  logger.info('Выполнение команды', { command, args, cwd });
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: config.commandTimeoutMs,
+  });
+
+  if (result.error) {
+    throw new Error(`Команда не выполнена: ${result.error.message}`);
+  }
+
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || '').trim();
+    const stdout = String(result.stdout || '').trim();
+    throw new Error(
+      `Команда ${command} ${args.join(' ')} завершилась с кодом ${result.status}. ${stderr || stdout}`
+    );
+  }
+
+  return String(result.stdout || '').trim();
+}
+
+function cleanupFiles(files) {
+  for (const file of files) {
+    try {
+      if (fs.existsSync(file)) {
+        fs.unlinkSync(file);
+      }
+    } catch (err) {
+      logger.warn('Не удалось удалить временный файл', { file, error: err.message });
+    }
+  }
+}
+
 class NbkiService {
-  get uploadUrl() {
-    return `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+  async transformXmlToEncrypted(xmlPath, originalName) {
+    const workDir = path.dirname(xmlPath);
+    const baseName = path.basename(originalName, path.extname(originalName));
+    const sigPath = path.join(workDir, `${baseName}.xml.sig`);
+    const zipPath = path.join(workDir, `${baseName}.zip`);
+    const encPath = path.join(workDir, `${baseName}.zip.enc`);
+
+    runCommand(config.cryptoArmBin, [
+      'sign',
+      '--cert', config.signCert,
+      '--standard', 'CAdES-T',
+      '--tsp', config.tspUrl,
+      '--enc', 'DER',
+      '--ext', 'sig',
+      '--detached',
+      '--source-file', xmlPath,
+    ], workDir);
+
+    runCommand(config.zipCommand, ['-j', zipPath, xmlPath, sigPath], workDir);
+
+    runCommand(config.cryptoArmBin, [
+      'encrypt',
+      '--cert', config.encryptCert,
+      '--enc', 'DER',
+      '--ext', 'enc',
+      '--source-file', zipPath,
+    ], workDir);
+
+    return { sigPath, zipPath, encPath };
   }
 
-  _outUrl(filename) {
-    return `${config.nbkiBaseUrl}${config.nbkiOutPath}/${filename}`;
-  }
+  async uploadEncryptedFile(encPath) {
+    const url = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+    const form = new FormData();
+    form.append('file', fs.createReadStream(encPath), path.basename(encPath));
+    form.append('pathnm', config.nbkiUploadPathnm);
 
-  async uploadFile(filePath, originalName) {
-    logger.info('Отправка файла в НБКИ (uploadvb.cgi)', {
-      filename: originalName,
-      url: this.uploadUrl,
-      pathnm: config.nbkiUploadPathnm,
+    const headers = form.getHeaders();
+    const response = await axios.post(url, form, {
+      headers,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      timeout: config.requestTimeoutMs,
+      validateStatus: null,
     });
 
-    const result = await curlTransport.curlPostFile(
-      this.uploadUrl,
-      filePath,
-      originalName,
-      { pathnm: config.nbkiUploadPathnm }
-    );
-
-    const parsed = parseUploadResponse(result.body, originalName);
-
-    if (parsed.success) {
-      submissionStorage.createSubmission(parsed.uploadedFilename || originalName, parsed.body);
-    }
-
+    const body = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
     return {
-      ...result,
-      operation: 'upload',
-      nbkiSuccess: parsed.success,
-      message: parsed.message,
-      body: parsed.body,
-      uploadedFilename: parsed.uploadedFilename,
+      status: response.status,
+      statusText: response.statusText,
+      body,
+      success: response.status === 200,
+      headers: response.headers,
     };
   }
 
-  async fetchTicket(uploadedFilename, ticketNumber) {
-    const pollCheck = submissionStorage.canPollTicket(ticketNumber);
-    if (!pollCheck.allowed) {
-      const err = new Error(pollCheck.reason);
-      err.code = 'POLL_RATE_LIMIT';
-      err.status = 429;
-      err.retryAfterSec = pollCheck.retryAfterSec ?? null;
-      throw err;
+  async uploadFile(filePath, originalName) {
+    const workDir = path.dirname(filePath);
+    const xmlPath = filePath;
+    let sigPath = null;
+    let zipPath = null;
+    let encPath = null;
+
+    try {
+      const result = await this.transformXmlToEncrypted(xmlPath, originalName);
+      sigPath = result.sigPath;
+      zipPath = result.zipPath;
+      encPath = result.encPath;
+
+      const uploadResult = await this.uploadEncryptedFile(encPath);
+      return {
+        ...uploadResult,
+        outputFilename: path.basename(encPath),
+        originalName,
+      };
+    } finally {
+      cleanupFiles([xmlPath, sigPath, zipPath, encPath]);
     }
+  }
 
-    submissionStorage.recordPoll(ticketNumber);
-
+  async fetchTicket(uploadedFilename, ticketNumber) {
     const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
+    const baseUrl = `${config.nbkiBaseUrl}${config.nbkiOutPath}`;
 
-    logger.info('Запрос квитанции', { ticketNumber, primary, fallback });
+    const fetchUrl = async (name) =>
+      axios.get(`${baseUrl}/${encodeURIComponent(name)}`, {
+        responseType: 'arraybuffer',
+        validateStatus: null,
+        timeout: config.requestTimeoutMs,
+      });
 
+    let response = await fetchUrl(primary);
     let usedFallback = false;
-    let result = await curlTransport.curlGet(this._outUrl(primary));
     let downloadFilename = primary;
 
-    if (result.status === 404) {
-      logger.info('Primary 404, пробуем fallback', { ticketNumber, fallback });
-      result = await curlTransport.curlGet(this._outUrl(fallback));
+    if (response.status === 404) {
       usedFallback = true;
       downloadFilename = fallback;
+      response = await fetchUrl(fallback);
     }
 
-    if (result.status === 200 && result.bodyBuffer) {
-      const acceptanceOK =
-        ticketNumber === 1 ? hasAcceptanceStatusOK(result.bodyBuffer) : null;
-
-      submissionStorage.saveTicketFile(ticketNumber, result.bodyBuffer, downloadFilename);
+    if (response.status === 200) {
+      const contentType = response.headers['content-type'] || 'application/octet-stream';
+      const bodyBase64 = Buffer.from(response.data).toString('base64');
+      const acceptanceStatusOK = ticketNumber === 1 ? hasAcceptanceStatusOK(response.data) : null;
+      const filePath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
       submissionStorage.recordTicketDownload(ticketNumber, {
-        acceptanceStatusOK: acceptanceOK,
+        acceptanceStatusOK,
         usedFallback,
         downloadFilename,
       });
 
       return {
-        status: result.status,
-        statusText: result.statusText,
-        headers: result.headers,
-        body: result.body,
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        body: bodyBase64,
         isBinary: true,
-        operation: 'ticket',
-        ticketNumber,
         downloadFilename,
         usedFallback,
-        acceptanceStatusOK: acceptanceOK,
+        acceptanceStatusOK,
+        notReady: false,
+        contentType,
+        filePath,
       };
     }
 
     return {
-      status: result.status,
-      statusText: result.statusText,
-      headers: result.headers,
-      body: result.status === 404 ? null : result.body,
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+      body: response.data ? Buffer.from(response.data).toString('utf8') : null,
       isBinary: false,
-      operation: 'ticket',
-      ticketNumber,
       downloadFilename: null,
       usedFallback,
       acceptanceStatusOK: null,
-      notReady: result.status === 404,
+      notReady: response.status === 404,
     };
-  }
-
-  refreshTls() {
-    invalidateCertCache();
-    logger.info('Конфигурация сертификатов обновлена');
   }
 }
 
