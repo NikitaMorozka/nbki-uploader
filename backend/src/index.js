@@ -17,7 +17,7 @@ app.get('/health', (_req, res) => {
 app.use('/api', apiRoutes);
 app.use(errorHandler);
 
-app.listen(config.port, () => {
+app.listen(config.port, '0.0.0.0', () => {
   logger.info(`Backend запущен на порту ${config.port}`, {
     nbkiBaseUrl: config.nbkiBaseUrl,
     dataDir: config.dataDir,
