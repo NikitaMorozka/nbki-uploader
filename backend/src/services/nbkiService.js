@@ -7,7 +7,7 @@ const config = require('../config');
 const logger = require('../logger');
 const submissionStorage = require('./submissionStorage');
 const journalService = require('./journalService');
-const { buildTicketFilenames } = require('../utils/filename');
+const { buildTicketFilenames, buildTicketUrls } = require('../utils/filename');
 const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
@@ -351,7 +351,21 @@ class NbkiService {
   }
 
   async fetchTicket(uploadedFilename, ticketNumber) {
-    const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
+    const ticketUrls = buildTicketUrls(
+      config.nbkiBaseUrl,
+      config.nbkiOutPath,
+      uploadedFilename,
+      ticketNumber
+    );
+    const { primary, fallback } = ticketUrls;
+
+    logger.info('Запрос тикета НБКИ', {
+      ticketNumber,
+      uploadedFilename,
+      primaryUrl: ticketUrls.primaryUrl,
+      fallbackUrl: ticketUrls.fallbackUrl,
+    });
+
     const baseUrl = `${config.nbkiBaseUrl}${config.nbkiOutPath}`;
     const ticketsDir = path.join(config.dataDir, 'tickets');
     if (!fs.existsSync(ticketsDir)) {
@@ -441,6 +455,8 @@ class NbkiService {
         contentType: 'application/zip',
         filePath: rawPath,
         wasDecrypted: prepared.wasDecrypted,
+        ticketUrls,
+        fetchedUrl: usedFallback ? ticketUrls.fallbackUrl : ticketUrls.primaryUrl,
       };
     }
 
@@ -456,6 +472,8 @@ class NbkiService {
       usedFallback,
       acceptanceStatusOK: null,
       notReady: response.status === 404,
+      ticketUrls,
+      fetchedUrl: usedFallback ? ticketUrls.fallbackUrl : ticketUrls.primaryUrl,
     };
   }
 

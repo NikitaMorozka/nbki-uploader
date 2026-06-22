@@ -14,8 +14,25 @@ import {
 } from './api/client';
 import { downloadBase64File } from './utils/download';
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Пауза с возможностью прервать автоопрос */
+function sleepUntilAbort(ms, ticketNumber, abortRef) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      if (abortRef.current[ticketNumber]) {
+        resolve('aborted');
+        return;
+      }
+      const elapsed = Date.now() - started;
+      if (elapsed >= ms) {
+        resolve('done');
+        return;
+      }
+      setTimeout(tick, Math.min(500, ms - elapsed));
+    };
+    tick();
+  });
 }
 
 function formatInterval(ms) {
@@ -69,8 +86,8 @@ export default function App() {
     async (ticketNumber) => {
       const intervalMs =
         ticketNumber === 1
-          ? config?.ticket1PollIntervalMs ?? 30000
-          : config?.ticket2PollIntervalMs ?? 150000;
+          ? config?.ticket1PollIntervalMs ?? 60000
+          : config?.ticket2PollIntervalMs ?? 300000;
 
       pollAbortRef.current[ticketNumber] = false;
       let attempt = 0;
@@ -104,11 +121,13 @@ export default function App() {
             updateTicketPollState(ticketNumber, {
               autoPolling: true,
               notReady: true,
+              ticketUrls: data.ticketUrls,
               statusMessage: `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
               nextPollAt,
             });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
-            await sleep(intervalMs);
+            const sleepResult = await sleepUntilAbort(intervalMs, ticketNumber, pollAbortRef);
+            if (sleepResult === 'aborted') break;
             continue;
           }
 
@@ -131,7 +150,8 @@ export default function App() {
               nextPollAt,
             });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
-            await sleep(waitMs);
+            const sleepResult = await sleepUntilAbort(waitMs, ticketNumber, pollAbortRef);
+            if (sleepResult === 'aborted') break;
             continue;
           }
           throw err;
@@ -141,6 +161,21 @@ export default function App() {
       return null;
     },
     [config, queryClient, updateTicketPollState]
+  );
+
+  const handleStopPolling = useCallback(
+    (ticketNumber) => {
+      pollAbortRef.current[ticketNumber] = true;
+      updateTicketPollState(ticketNumber, {
+        loading: false,
+        autoPolling: false,
+        stopped: true,
+        statusMessage: 'Автоопрос остановлен',
+        nextPollAt: null,
+      });
+      showNotification(`Автоопрос тикета ${ticketNumber} остановлен`, 'info');
+    },
+    [updateTicketPollState]
   );
 
   const handleFetchTicket = useCallback(
@@ -162,8 +197,10 @@ export default function App() {
             contentType: data.contentType || 'application/zip',
             acceptanceStatusOK: data.acceptanceStatusOK,
             usedFallback: data.usedFallback,
+            fetchedUrl: data.fetchedUrl,
+            ticketUrls: data.ticketUrls,
             ticketXml: data.ticketXml,
-            statusMessage: `Тикет ${ticketNumber} получен`,
+            statusMessage: `Тикет ${ticketNumber} получен${data.fetchedUrl ? ` (${data.fetchedUrl})` : ''}`,
             nextPollAt: null,
           },
         }));
@@ -308,11 +345,13 @@ export default function App() {
             enabled={ticketsEnabled}
             ticketStates={ticketStates}
             submission={lastFileData?.submission}
+            ticketUrls={lastFileData?.ticketUrls}
             pollIntervals={{
-              ticket1Ms: config?.ticket1PollIntervalMs ?? 30000,
-              ticket2Ms: config?.ticket2PollIntervalMs ?? 150000,
+              ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+              ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
             }}
             onFetchTicket={(num) => handleFetchTicket(num)}
+            onStopPolling={handleStopPolling}
             onDownload={handleDownload}
           />
         </Box>

@@ -7,6 +7,7 @@ const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
 const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
+const { buildTicketUrls } = require('../utils/filename');
 
 const router = express.Router();
 
@@ -179,6 +180,8 @@ router.get('/ticket/:number', async (req, res, next) => {
       usedFallback: result.usedFallback,
       notReady: result.notReady,
       submission: submissionStorage.getState(),
+      ticketUrls: result.ticketUrls,
+      fetchedUrl: result.fetchedUrl,
     };
 
     if (result.isBinary) {
@@ -248,12 +251,22 @@ router.get('/ticket/:number/xml', (req, res, next) => {
 });
 
 router.get('/last-file', (_req, res) => {
+  const filename = fileStorage.getLastUploadedFile();
+  const ticketUrls = filename
+    ? {
+        1: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, filename, 1),
+        2: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, filename, 2),
+      }
+    : null;
+
   res.json({
     success: true,
-    filename: fileStorage.getLastUploadedFile(),
+    filename,
     ticketCount: config.ticketCount,
     submission: submissionStorage.getState(),
     upload: submissionStorage.getUploadStatus(),
+    nbkiOutBaseUrl: `${config.nbkiBaseUrl}${config.nbkiOutPath}`,
+    ticketUrls,
   });
 });
 
@@ -263,6 +276,8 @@ router.get('/config', (_req, res) => {
     ticketCount: config.ticketCount,
     ticket1PollIntervalMs: config.ticket1PollIntervalMs,
     ticket2PollIntervalMs: config.ticket2PollIntervalMs,
+    nbkiBaseUrl: config.nbkiBaseUrl,
+    nbkiOutPath: config.nbkiOutPath,
     uploadPollIntervalMs: 2000,
   });
 });

@@ -18,6 +18,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import InfoIcon from '@mui/icons-material/Info';
 import AutorenewIcon from '@mui/icons-material/Autorenew';
+import StopIcon from '@mui/icons-material/Stop';
 import TimerIcon from '@mui/icons-material/Timer';
 
 function formatInterval(ms) {
@@ -91,6 +92,10 @@ function TicketStatus({ status, intervalMs }) {
     );
   }
 
+  if (status.stopped) {
+    return <Chip icon={<StopIcon />} label="Автоопрос остановлен" size="small" />;
+  }
+
   if (status.error) {
     return (
       <Chip
@@ -132,16 +137,18 @@ export default function TicketsSection({
   enabled,
   ticketStates,
   submission,
+  ticketUrls: ticketUrlsFromServer,
   pollIntervals,
   onFetchTicket,
+  onStopPolling,
   onDownload,
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
   const ticket1 = submission?.tickets?.[1];
   const ticket2Allowed = Boolean(ticket1?.downloadedAt && ticket1?.acceptanceStatusOK);
-  const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 30000;
-  const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 150000;
+  const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 60000;
+  const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 300000;
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -176,6 +183,7 @@ export default function TicketsSection({
             const intervalMs = num === 1 ? ticket1IntervalMs : ticket2IntervalMs;
             const ticketXml = state.ticketXml || stored?.ticketXmlContent;
             const isAutoPolling = Boolean(state.autoPolling);
+            const urls = state.ticketUrls || ticketUrlsFromServer?.[num];
             const disabledReason =
               num === 2 && !ticket2Allowed && !alreadyDownloaded
                 ? ticket1?.downloadedAt
@@ -228,6 +236,18 @@ export default function TicketsSection({
 
                   <TicketStatus status={state} intervalMs={intervalMs} />
 
+                  {isAutoPolling && onStopPolling && (
+                    <Button
+                      variant="outlined"
+                      color="warning"
+                      size="small"
+                      startIcon={<StopIcon />}
+                      onClick={() => onStopPolling(num)}
+                    >
+                      Остановить автоопрос
+                    </Button>
+                  )}
+
                   {alreadyDownloaded && !state.success && (
                     <Chip
                       icon={<CheckCircleIcon />}
@@ -260,6 +280,28 @@ export default function TicketsSection({
                   <Typography variant="caption" color="warning.main" display="block">
                     {disabledReason}
                   </Typography>
+                )}
+
+                {urls && (
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
+                      Адреса опроса (тикет {num}):
+                    </Typography>
+                    <Typography variant="caption" component="div" sx={{ wordBreak: 'break-all' }}>
+                      1. {urls.primaryUrl}
+                      {num === 1 && (
+                        <>
+                          <br />
+                          2. {urls.fallbackUrl} (если отклонён без шифрования)
+                        </>
+                      )}
+                    </Typography>
+                    {state.fetchedUrl && (
+                      <Typography variant="caption" color="success.main" display="block" sx={{ mt: 0.5 }}>
+                        Получено по: {state.fetchedUrl}
+                      </Typography>
+                    )}
+                  </Box>
                 )}
 
                 <PollProgressBar

@@ -30,4 +30,17 @@ function buildTicketFilenames(filename, ticketNumber) {
   };
 }
 
-module.exports = { buildTicketFilenames };
+/** URL для опроса тикетов НБКИ (п. 7.1 / 7.2 требований) */
+function buildTicketUrls(baseUrl, outPath, uploadedFilename, ticketNumber) {
+  const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
+  const pathBase = `${baseUrl.replace(/\/$/, '')}${outPath.startsWith('/') ? outPath : `/${outPath}`}`;
+  return {
+    uploadedFilename,
+    primary,
+    fallback,
+    primaryUrl: `${pathBase}/${primary}`,
+    fallbackUrl: `${pathBase}/${fallback}`,
+  };
+}
+
+module.exports = { buildTicketFilenames, buildTicketUrls };

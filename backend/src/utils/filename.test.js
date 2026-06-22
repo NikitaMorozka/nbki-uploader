@@ -2,7 +2,7 @@
  * Тесты логики формирования имён квитанций.
  * Запуск: node src/utils/filename.test.js
  */
-const { buildTicketFilenames } = require('./filename');
+const { buildTicketFilenames, buildTicketUrls } = require('./filename');
 
 const filename = '0001BB000001_20260101_181215.zip.p7m';
 
@@ -52,6 +52,21 @@ const te2 = buildTicketFilenames('0001BB000001_20260101_102711.zip.enc', 2);
 assert(
   te2.primary === '0001BB000001_20260101_102711_ticket2.zip.enc',
   `enc ticket2 primary: got ${te2.primary}`
+);
+
+const urls = buildTicketUrls(
+  'https://reports.demo.nbki.ru',
+  '/inout/outGUTDF',
+  '0001BB000001_20260101_181215.zip.p7m',
+  1
+);
+assert(
+  urls.primaryUrl === 'https://reports.demo.nbki.ru/inout/outGUTDF/0001BB000001_20260101_181215_ticket1.zip.p7m',
+  `primary URL: got ${urls.primaryUrl}`
+);
+assert(
+  urls.fallbackUrl === 'https://reports.demo.nbki.ru/inout/outGUTDF/0001BB000001_20260101_181215_ticket1.zip',
+  `fallback URL: got ${urls.fallbackUrl}`
 );
 
 console.log('Все тесты filename пройдены успешно');
