@@ -6,8 +6,9 @@ const FormData = require('form-data');
 const config = require('../config');
 const logger = require('../logger');
 const submissionStorage = require('./submissionStorage');
+const journalService = require('./journalService');
 const { buildTicketFilenames } = require('../utils/filename');
-const { hasAcceptanceStatusOK } = require('../utils/parseTicketXml');
+const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
   logger.info('Выполнение команды', { command, args, cwd });
@@ -286,11 +287,24 @@ class NbkiService {
   }
 
   async uploadFile(filePath, originalName) {
+    const documentBaseName = path.basename(originalName, path.extname(originalName));
+    journalService.prepareDocumentDir(documentBaseName);
+
+    const xmlBuffer = fs.readFileSync(filePath);
+    journalService.saveBuffer(documentBaseName, originalName, xmlBuffer);
+
     const workDir = path.dirname(filePath);
     const xmlPath = filePath;
     let sigPath = null;
     let zipPath = null;
     let encPath = null;
+    let uploadResult = {
+      status: 0,
+      statusText: 'Error',
+      body: null,
+      success: false,
+      headers: {},
+    };
 
     try {
       const result = await this.transformXmlToEncrypted(xmlPath, originalName);
@@ -298,10 +312,43 @@ class NbkiService {
       zipPath = result.zipPath;
       encPath = result.encPath;
 
-      const uploadResult = await this.uploadEncryptedFile(encPath);
+      const zipBuffer = fs.readFileSync(zipPath);
+      const encBuffer = fs.readFileSync(encPath);
+      journalService.saveBuffer(documentBaseName, `${documentBaseName}.zip`, zipBuffer);
+      journalService.saveBuffer(documentBaseName, `${documentBaseName}.zip.enc`, encBuffer);
+
+      try {
+        uploadResult = await this.uploadEncryptedFile(encPath);
+      } catch (uploadErr) {
+        logger.error('Ошибка отправки в НБКИ', { error: uploadErr.message });
+        uploadResult = {
+          status: 0,
+          statusText: 'Upload Error',
+          body: uploadErr.message,
+          success: false,
+          headers: {},
+        };
+      }
+
+      journalService.saveText(documentBaseName, 'upload-response.txt', uploadResult.body || '');
+
       return {
         ...uploadResult,
         outputFilename: path.basename(encPath),
+        documentBaseName,
+        originalName,
+      };
+    } catch (transformErr) {
+      logger.error('Ошибка подготовки файла', { error: transformErr.message });
+      journalService.saveText(documentBaseName, 'transform-error.txt', transformErr.message);
+      return {
+        status: 0,
+        statusText: 'Transform Error',
+        body: transformErr.message,
+        success: false,
+        headers: {},
+        outputFilename: null,
+        documentBaseName,
         originalName,
       };
     } finally {
@@ -364,8 +411,19 @@ class NbkiService {
       const rawPath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
       const prepared = prepareTicketDownload(rawPath, downloadFilename, ticketNumber);
 
+      const ticketXml = extractTicketXml(prepared.buffer);
       const acceptanceStatusOK =
-        ticketNumber === 1 ? hasAcceptanceStatusOK(prepared.buffer) : null;
+        ticketNumber === 1 ? hasAcceptanceStatusOK(ticketXml || prepared.buffer) : null;
+
+      const state = submissionStorage.getState();
+      const documentBaseName =
+        state?.documentBaseName || uploadedFilename.replace(/\.zip\.enc$/i, '');
+      if (documentBaseName) {
+        journalService.saveTicketZip(documentBaseName, ticketNumber, prepared.buffer);
+        if (ticketXml) {
+          journalService.saveText(documentBaseName, `ticket${ticketNumber}.xml`, ticketXml);
+        }
+      }
 
       submissionStorage.recordTicketDownload(ticketNumber, {
         acceptanceStatusOK,
@@ -373,6 +431,7 @@ class NbkiService {
         downloadFilename: prepared.downloadFilename,
         rawDownloadFilename: downloadFilename,
         wasDecrypted: prepared.wasDecrypted,
+        ticketXmlContent: ticketXml,
       });
 
       cleanupFiles([response.localPath]);
@@ -386,6 +445,7 @@ class NbkiService {
         downloadFilename: prepared.downloadFilename,
         usedFallback,
         acceptanceStatusOK,
+        ticketXml,
         notReady: false,
         contentType: 'application/zip',
         filePath: rawPath,
@@ -415,23 +475,40 @@ class NbkiService {
     }
 
     if (!saved.isEncrypted) {
+      const buffer = fs.readFileSync(path.resolve(saved.filePath));
+      const ticketXml = saved.ticketXmlContent || extractTicketXml(buffer);
       return {
-        buffer: fs.readFileSync(path.resolve(saved.filePath)),
+        buffer,
         downloadFilename: saved.downloadFilename,
         acceptanceStatusOK: saved.acceptanceStatusOK,
         usedFallback: saved.usedFallback,
         contentType: 'application/zip',
+        ticketXml,
       };
     }
 
     const prepared = prepareTicketDownload(saved.filePath, saved.rawDownloadFilename, ticketNumber);
+    const ticketXml = saved.ticketXmlContent || extractTicketXml(prepared.buffer);
     return {
       buffer: prepared.buffer,
       downloadFilename: prepared.downloadFilename,
       acceptanceStatusOK: saved.acceptanceStatusOK,
       usedFallback: saved.usedFallback,
       contentType: 'application/zip',
+      ticketXml,
     };
+  }
+
+  getTicketXmlContent(ticketNumber) {
+    const saved = submissionStorage.getSavedTicketFile(ticketNumber);
+    if (!saved) return null;
+
+    if (saved.ticketXmlContent) {
+      return saved.ticketXmlContent;
+    }
+
+    const prepared = this.getDecryptedTicketFile(ticketNumber);
+    return prepared?.ticketXml ?? null;
   }
 }
 

@@ -37,21 +37,29 @@ class SubmissionStorageService {
       acceptanceStatusOK: null,
       usedFallback: null,
       downloadFilename: null,
+      ticketXmlContent: null,
     };
   }
 
-  createSubmission(filename, uploadResponse) {
+  createSubmission(meta) {
     const state = {
-      filename,
+      filename: meta.outputFilename,
+      documentBaseName: meta.documentBaseName,
+      originalName: meta.originalName,
+      uploadSuccess: meta.uploadSuccess ?? false,
       uploadedAt: new Date().toISOString(),
-      uploadResponse,
+      uploadResponse: meta.uploadResponse,
       tickets: {
         1: this._emptyTicket(),
         2: this._emptyTicket(),
       },
     };
     this._write(state);
-    logger.info('Создана запись отправки', { filename });
+    logger.info('Создана запись отправки', {
+      filename: meta.outputFilename,
+      documentBaseName: meta.documentBaseName,
+      uploadSuccess: state.uploadSuccess,
+    });
     return state;
   }
 
@@ -78,7 +86,7 @@ class SubmissionStorageService {
     if (ticket.downloadedAt) {
       return {
         allowed: false,
-        reason: `Квитанция ${ticketNumber} уже получена. Повторный опрос запрещён.`,
+        reason: `Квитанция ${ticketNumber} уже получена.`,
       };
     }
 
@@ -88,12 +96,6 @@ class SubmissionStorageService {
         return {
           allowed: false,
           reason: 'Сначала получите квитанцию 1.',
-        };
-      }
-      if (!t1.acceptanceStatusOK) {
-        return {
-          allowed: false,
-          reason: 'Квитанция 2 доступна только при наличии acceptanceStatusOK в квитанции 1.',
         };
       }
     }
@@ -135,6 +137,7 @@ class SubmissionStorageService {
       downloadFilename: meta.downloadFilename ?? null,
       rawDownloadFilename: meta.rawDownloadFilename ?? null,
       wasDecrypted: meta.wasDecrypted ?? null,
+      ticketXmlContent: meta.ticketXmlContent ?? null,
     };
     this._write(state);
     logger.info('Квитанция сохранена', { ticketNumber, ...meta });
@@ -163,6 +166,8 @@ class SubmissionStorageService {
         isEncrypted: false,
         acceptanceStatusOK: ticket.acceptanceStatusOK,
         usedFallback: ticket.usedFallback,
+        ticketXmlContent: ticket.ticketXmlContent || null,
+        documentBaseName: state.documentBaseName,
       };
     }
 
@@ -179,6 +184,8 @@ class SubmissionStorageService {
       isEncrypted: rawFilename.toLowerCase().endsWith('.enc'),
       acceptanceStatusOK: ticket.acceptanceStatusOK,
       usedFallback: ticket.usedFallback,
+      ticketXmlContent: ticket.ticketXmlContent || null,
+      documentBaseName: state.documentBaseName,
     };
   }
 }

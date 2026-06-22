@@ -38,10 +38,18 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     }
 
     const result = await nbkiService.uploadFile(xmlPath, originalName);
-    if (result.success) {
+
+    if (result.outputFilename) {
       fileStorage.saveLastUploadedFile(result.outputFilename);
-      submissionStorage.createSubmission(result.outputFilename, result.body);
     }
+
+    submissionStorage.createSubmission({
+      outputFilename: result.outputFilename || null,
+      documentBaseName: result.documentBaseName,
+      originalName: result.originalName,
+      uploadResponse: result.body,
+      uploadSuccess: result.success,
+    });
 
     logger.info('Результат отправки файла', {
       filename: originalName,
@@ -118,6 +126,7 @@ router.get('/ticket/:number', async (req, res, next) => {
       payload.downloadFilename = result.downloadFilename;
       payload.fileData = result.body;
       payload.contentType = result.contentType;
+      payload.ticketXml = result.ticketXml;
     } else {
       payload.body = result.body;
     }
@@ -148,6 +157,31 @@ router.get('/ticket/:number/file', (req, res, next) => {
       fileData: prepared.buffer.toString('base64'),
       acceptanceStatusOK: prepared.acceptanceStatusOK,
       usedFallback: prepared.usedFallback,
+      ticketXml: prepared.ticketXml,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ticket/:number/xml', (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.number, 10);
+    if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
+    }
+
+    const ticketXml = nbkiService.getTicketXmlContent(ticketNumber);
+    if (!ticketXml) {
+      return res.status(404).json({ success: false, message: `XML квитанции ${ticketNumber} не найден` });
+    }
+
+    const ticket = submissionStorage.getTicketState(ticketNumber);
+    res.json({
+      success: true,
+      ticketNumber,
+      ticketXml,
+      acceptanceStatusOK: ticket?.acceptanceStatusOK ?? null,
     });
   } catch (err) {
     next(err);

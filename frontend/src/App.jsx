@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
@@ -7,8 +7,13 @@ import ErrorAlert from './components/ErrorAlert';
 import { uploadFile, fetchTicket, fetchTicketFile, getLastFile, getConfig, parseApiError } from './api/client';
 import { downloadBase64File } from './utils/download';
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export default function App() {
   const queryClient = useQueryClient();
+  const pollAbortRef = useRef({});
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
@@ -21,7 +26,7 @@ export default function App() {
 
   const lastUploadedFile = lastFileData?.filename ?? null;
   const ticketCount = config?.ticketCount ?? 2;
-  const ticketsEnabled = Boolean(lastUploadedFile || uploadSuccess);
+  const ticketsEnabled = Boolean(lastUploadedFile);
 
   const showNotification = (message, severity = 'info') => {
     setSnackbar({ open: true, message, severity });
@@ -37,19 +42,128 @@ export default function App() {
     setGlobalError(null);
   };
 
+  const pollTicketUntilReady = useCallback(
+    async (ticketNumber) => {
+      const intervalMs =
+        ticketNumber === 1
+          ? config?.ticket1PollIntervalMs ?? 60000
+          : config?.ticket2PollIntervalMs ?? 300000;
+
+      pollAbortRef.current[ticketNumber] = false;
+
+      while (!pollAbortRef.current[ticketNumber]) {
+        try {
+          const data = await fetchTicket(ticketNumber);
+
+          if (data.success) {
+            return data;
+          }
+
+          if (data.notReady) {
+            setTicketStates((prev) => ({
+              ...prev,
+              [ticketNumber]: { autoPolling: true, notReady: true },
+            }));
+            queryClient.invalidateQueries({ queryKey: ['last-file'] });
+            await sleep(intervalMs);
+            continue;
+          }
+
+          const err = {
+            status: data.status,
+            statusText: data.statusText,
+            message: data.message,
+            body: data.body,
+          };
+          throw err;
+        } catch (error) {
+          const err = parseApiError(error);
+          if (err.code === 'POLL_RATE_LIMIT') {
+            const waitMs = (err.retryAfterSec ?? Math.ceil(intervalMs / 1000)) * 1000;
+            setTicketStates((prev) => ({
+              ...prev,
+              [ticketNumber]: {
+                autoPolling: true,
+                rateLimited: true,
+                retryAfterSec: err.retryAfterSec,
+              },
+            }));
+            queryClient.invalidateQueries({ queryKey: ['last-file'] });
+            await sleep(waitMs);
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      return null;
+    },
+    [config, queryClient]
+  );
+
+  const handleFetchTicket = useCallback(
+    async (ticketNumber) => {
+      setTicketStates((prev) => ({
+        ...prev,
+        [ticketNumber]: { loading: true, autoPolling: true },
+      }));
+      setGlobalError(null);
+
+      try {
+        const data = await pollTicketUntilReady(ticketNumber);
+        if (!data) return;
+
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: {
+            loading: false,
+            autoPolling: false,
+            success: true,
+            fileData: data.fileData,
+            downloadFilename: data.downloadFilename,
+            contentType: data.contentType || 'application/zip',
+            acceptanceStatusOK: data.acceptanceStatusOK,
+            usedFallback: data.usedFallback,
+            ticketXml: data.ticketXml,
+          },
+        }));
+        queryClient.invalidateQueries({ queryKey: ['last-file'] });
+        showNotification(`${data.message}. Квитанция отображена на странице.`, 'success');
+      } catch (error) {
+        const err = parseApiError(error);
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: { loading: false, autoPolling: false, error: err },
+        }));
+        setGlobalError(err);
+        showNotification(err.message, 'error');
+      }
+    },
+    [pollTicketUntilReady, queryClient]
+  );
+
   const uploadMutation = useMutation({
     mutationFn: uploadFile,
     onSuccess: (data) => {
+      setUploadSuccess(data.success);
+      setTicketStates({});
+      queryClient.invalidateQueries({ queryKey: ['last-file'] });
+
       if (data.success) {
-        setUploadSuccess(true);
-        setTicketStates({});
-        queryClient.invalidateQueries({ queryKey: ['last-file'] });
         showNotification('Файл отправлен в БКИ', 'success');
         setGlobalError(null);
+        if (data.filename) {
+          handleFetchTicket(1);
+        }
       } else {
-        const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
+        const err = {
+          status: data.status,
+          statusText: data.statusText,
+          message: data.message,
+          body: data.body,
+        };
         setGlobalError(err);
-        showNotification(data.message, 'error');
+        showNotification(data.message || 'Ошибка при отправке, данные сохранены в журнал', 'warning');
       }
     },
     onError: (error) => {
@@ -64,69 +178,6 @@ export default function App() {
     uploadMutation.mutate(selectedFile);
   };
 
-  const handleFetchTicket = useCallback(
-    async (ticketNumber) => {
-      setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: true } }));
-      setGlobalError(null);
-
-      try {
-        const data = await fetchTicket(ticketNumber);
-        if (data.success) {
-          setTicketStates((prev) => ({
-            ...prev,
-            [ticketNumber]: {
-              loading: false,
-              success: true,
-              fileData: data.fileData,
-              downloadFilename: data.downloadFilename,
-              contentType: data.contentType || 'application/zip',
-              acceptanceStatusOK: data.acceptanceStatusOK,
-              usedFallback: data.usedFallback,
-            },
-          }));
-          queryClient.invalidateQueries({ queryKey: ['last-file'] });
-          downloadBase64File(
-            data.fileData,
-            data.downloadFilename || `ticket${ticketNumber}.zip`,
-            data.contentType || 'application/zip'
-          );
-          showNotification(`${data.message}. Файл скачан.`, 'success');
-        } else if (data.notReady) {
-          setTicketStates((prev) => ({
-            ...prev,
-            [ticketNumber]: { loading: false, notReady: true },
-          }));
-          queryClient.invalidateQueries({ queryKey: ['last-file'] });
-          showNotification(data.message, 'warning');
-        } else {
-          const err = { status: data.status, statusText: data.statusText, message: data.message, body: data.body };
-          setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: false, error: err } }));
-          setGlobalError(err);
-          showNotification(data.message, 'error');
-        }
-      } catch (error) {
-        const err = parseApiError(error);
-        if (err.code === 'POLL_RATE_LIMIT') {
-          setTicketStates((prev) => ({
-            ...prev,
-            [ticketNumber]: {
-              loading: false,
-              rateLimited: true,
-              retryAfterSec: err.retryAfterSec ?? null,
-            },
-          }));
-          queryClient.invalidateQueries({ queryKey: ['last-file'] });
-          showNotification(err.message, 'warning');
-          return;
-        }
-        setTicketStates((prev) => ({ ...prev, [ticketNumber]: { loading: false, error: err } }));
-        setGlobalError(err);
-        showNotification(err.message, 'error');
-      }
-    },
-    [queryClient]
-  );
-
   const handleDownload = async (ticketNumber) => {
     const state = ticketStates[ticketNumber];
     if (state?.fileData) {
@@ -135,7 +186,7 @@ export default function App() {
         state.downloadFilename || `ticket${ticketNumber}.zip`,
         state.contentType || 'application/zip'
       );
-      showNotification('Файл готов к сохранению', 'success');
+      showNotification('ZIP-архив сохранён', 'success');
       return;
     }
 
@@ -152,6 +203,7 @@ export default function App() {
             contentType: data.contentType,
             acceptanceStatusOK: data.acceptanceStatusOK,
             usedFallback: data.usedFallback,
+            ticketXml: data.ticketXml || prev[ticketNumber]?.ticketXml,
           },
         }));
         downloadBase64File(
@@ -159,7 +211,7 @@ export default function App() {
           data.downloadFilename || `ticket${ticketNumber}.zip`,
           data.contentType || 'application/zip'
         );
-        showNotification('Файл готов к сохранению', 'success');
+        showNotification('ZIP-архив сохранён', 'success');
       }
     } catch (error) {
       const err = parseApiError(error);

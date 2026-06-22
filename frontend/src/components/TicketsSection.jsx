@@ -9,6 +9,7 @@ import {
   CircularProgress,
   Stack,
   Alert,
+  Paper,
 } from '@mui/material';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -16,10 +17,19 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
 import InfoIcon from '@mui/icons-material/Info';
+import AutorenewIcon from '@mui/icons-material/Autorenew';
 
 function TicketStatus({ status }) {
   if (!status) return null;
-  if (status.loading) return <Chip icon={<HourglassEmptyIcon />} label="Загрузка…" size="small" />;
+  if (status.loading || status.autoPolling) {
+    return (
+      <Chip
+        icon={<AutorenewIcon />}
+        label={status.autoPolling ? 'Автоопрос…' : 'Загрузка…'}
+        size="small"
+      />
+    );
+  }
   if (status.success) {
     return (
       <Stack direction="row" spacing={1} flexWrap="wrap">
@@ -82,7 +92,7 @@ export default function TicketsSection({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
   const ticket1 = submission?.tickets?.[1];
-  const ticket2Allowed = ticket1?.downloadedAt && ticket1?.acceptanceStatusOK;
+  const ticket2Allowed = Boolean(ticket1?.downloadedAt);
   const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 60000;
   const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 300000;
 
@@ -99,16 +109,14 @@ export default function TicketsSection({
         </Typography>
 
         <Alert severity="info" sx={{ mb: 2 }}>
-          Квитанция 1: при каждом опросе проверяются оба URL (с расширением исходного файла и
-          без шифрования <code>_ticket1.zip</code>), не чаще 1 раза в{' '}
-          {ticket1IntervalMs / 60000} мин. Квитанция 2: не чаще 1 раза в{' '}
-          {ticket2IntervalMs / 60000} мин, только после <code>acceptanceStatusOK</code> в
-          квитанции 1.
+          «Получить квитанцию» — автоматический опрос до первого успешного ответа (не 404), затем
+          XML отображается на странице. «Скачать ZIP» — сохранение архива. Квитанция 2 доступна
+          после получения квитанции 1.
         </Alert>
 
         {!enabled && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Сначала успешно отправьте файл в НБКИ
+            Сначала отправьте файл в НБКИ
           </Typography>
         )}
 
@@ -119,11 +127,10 @@ export default function TicketsSection({
             const alreadyDownloaded = Boolean(stored?.downloadedAt);
             const intervalMs = num === 1 ? ticket1IntervalMs : ticket2IntervalMs;
             const cooldownSec = getPollCooldownSec(stored, intervalMs, nowMs);
+            const ticketXml = state.ticketXml || stored?.ticketXmlContent;
             const disabledReason =
               num === 2 && !ticket2Allowed
-                ? !ticket1?.downloadedAt
-                  ? 'Сначала получите квитанцию 1'
-                  : 'Нет acceptanceStatusOK в квитанции 1'
+                ? 'Сначала получите квитанцию 1'
                 : cooldownSec > 0
                 ? `Повторный опрос через ${cooldownSec} сек`
                 : null;
@@ -132,59 +139,95 @@ export default function TicketsSection({
               <Box
                 key={num}
                 sx={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 1.5,
-                  alignItems: 'center',
                   p: 1.5,
                   bgcolor: 'grey.50',
                   borderRadius: 2,
                 }}
               >
-                <Button
-                  variant="contained"
-                  color="secondary"
-                  startIcon={
-                    state.loading ? (
-                      <CircularProgress size={18} color="inherit" />
-                    ) : (
-                      <ReceiptLongIcon />
-                    )
-                  }
-                  onClick={() => onFetchTicket(num)}
-                  disabled={
-                    !enabled ||
-                    state.loading ||
-                    alreadyDownloaded ||
-                    Boolean(disabledReason && num === 2) ||
-                    cooldownSec > 0
-                  }
-                  title={disabledReason || (alreadyDownloaded ? 'Уже получено' : '')}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 1.5,
+                    alignItems: 'center',
+                    mb: ticketXml ? 1.5 : 0,
+                  }}
                 >
-                  Получить квитанцию {num}
-                </Button>
-
-                <TicketStatus status={state} />
-
-                {alreadyDownloaded && !state.success && (
-                  <Chip icon={<CheckCircleIcon />} label="Сохранено на сервере" color="success" size="small" />
-                )}
-
-                {disabledReason && enabled && !alreadyDownloaded && (
-                  <Typography variant="caption" color="text.secondary">
-                    {disabledReason}
-                  </Typography>
-                )}
-
-                {(state.success || alreadyDownloaded) && (
                   <Button
-                    variant="outlined"
-                    size="small"
-                    startIcon={<DownloadIcon />}
-                    onClick={() => onDownload(num)}
+                    variant="contained"
+                    color="secondary"
+                    startIcon={
+                      state.loading || state.autoPolling ? (
+                        <CircularProgress size={18} color="inherit" />
+                      ) : (
+                        <ReceiptLongIcon />
+                      )
+                    }
+                    onClick={() => onFetchTicket(num)}
+                    disabled={
+                      !enabled ||
+                      state.loading ||
+                      state.autoPolling ||
+                      alreadyDownloaded ||
+                      Boolean(disabledReason && num === 2) ||
+                      cooldownSec > 0
+                    }
+                    title={disabledReason || (alreadyDownloaded ? 'Уже получено' : '')}
                   >
-                    Скачать файл
+                    Получить квитанцию {num}
                   </Button>
+
+                  <TicketStatus status={state} />
+
+                  {alreadyDownloaded && !state.success && (
+                    <Chip
+                      icon={<CheckCircleIcon />}
+                      label="Сохранено на сервере"
+                      color="success"
+                      size="small"
+                    />
+                  )}
+
+                  {disabledReason && enabled && !alreadyDownloaded && (
+                    <Typography variant="caption" color="text.secondary">
+                      {disabledReason}
+                    </Typography>
+                  )}
+
+                  {(state.success || alreadyDownloaded) && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={<DownloadIcon />}
+                      onClick={() => onDownload(num)}
+                    >
+                      Скачать ZIP
+                    </Button>
+                  )}
+                </Box>
+
+                {ticketXml && (
+                  <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'white' }}>
+                    <Typography variant="subtitle2" gutterBottom>
+                      Содержимое квитанции {num} (XML)
+                    </Typography>
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 1.5,
+                        maxHeight: 320,
+                        overflow: 'auto',
+                        fontSize: '0.75rem',
+                        bgcolor: 'grey.100',
+                        borderRadius: 1,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {ticketXml}
+                    </Box>
+                  </Paper>
                 )}
               </Box>
             );
