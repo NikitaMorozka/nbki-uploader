@@ -4,11 +4,26 @@ import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
 import TicketsSection from './components/TicketsSection';
 import ErrorAlert from './components/ErrorAlert';
-import { uploadFile, fetchTicket, fetchTicketFile, getLastFile, getConfig, parseApiError } from './api/client';
+import {
+  uploadFile,
+  fetchTicket,
+  fetchTicketFile,
+  getLastFile,
+  getConfig,
+  parseApiError,
+} from './api/client';
 import { downloadBase64File } from './utils/download';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function formatInterval(ms) {
+  if (ms >= 60000) {
+    const min = ms / 60000;
+    return Number.isInteger(min) ? `${min} мин` : `${min} мин`;
+  }
+  return `${ms / 1000} сек`;
 }
 
 export default function App() {
@@ -17,12 +32,13 @@ export default function App() {
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [uploadPhase, setUploadPhase] = useState(null);
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
 
   const { data: config } = useQuery({ queryKey: ['config'], queryFn: getConfig, refetchInterval: 30000 });
-  const { data: lastFileData } = useQuery({ queryKey: ['last-file'], queryFn: getLastFile });
+  const { data: lastFileData } = useQuery({ queryKey: ['last-file'], queryFn: getLastFile, refetchInterval: 5000 });
 
   const lastUploadedFile = lastFileData?.filename ?? null;
   const ticketCount = config?.ticketCount ?? 2;
@@ -42,16 +58,40 @@ export default function App() {
     setGlobalError(null);
   };
 
+  const updateTicketPollState = useCallback((ticketNumber, patch) => {
+    setTicketStates((prev) => ({
+      ...prev,
+      [ticketNumber]: { ...prev[ticketNumber], ...patch },
+    }));
+  }, []);
+
   const pollTicketUntilReady = useCallback(
     async (ticketNumber) => {
       const intervalMs =
         ticketNumber === 1
-          ? config?.ticket1PollIntervalMs ?? 60000
-          : config?.ticket2PollIntervalMs ?? 300000;
+          ? config?.ticket1PollIntervalMs ?? 30000
+          : config?.ticket2PollIntervalMs ?? 150000;
 
       pollAbortRef.current[ticketNumber] = false;
+      let attempt = 0;
+
+      updateTicketPollState(ticketNumber, {
+        loading: true,
+        autoPolling: true,
+        pollAttempt: 0,
+        pollIntervalMs: intervalMs,
+        statusMessage: 'Запуск автоопроса…',
+        nextPollAt: null,
+      });
 
       while (!pollAbortRef.current[ticketNumber]) {
+        attempt += 1;
+        updateTicketPollState(ticketNumber, {
+          pollAttempt: attempt,
+          statusMessage: `Попытка ${attempt}: запрос тикета ${ticketNumber}…`,
+          nextPollAt: null,
+        });
+
         try {
           const data = await fetchTicket(ticketNumber);
 
@@ -60,34 +100,36 @@ export default function App() {
           }
 
           if (data.notReady) {
-            setTicketStates((prev) => ({
-              ...prev,
-              [ticketNumber]: { autoPolling: true, notReady: true },
-            }));
+            const nextPollAt = Date.now() + intervalMs;
+            updateTicketPollState(ticketNumber, {
+              autoPolling: true,
+              notReady: true,
+              statusMessage: `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
+              nextPollAt,
+            });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
             await sleep(intervalMs);
             continue;
           }
 
-          const err = {
+          throw {
             status: data.status,
             statusText: data.statusText,
             message: data.message,
             body: data.body,
           };
-          throw err;
         } catch (error) {
           const err = parseApiError(error);
           if (err.code === 'POLL_RATE_LIMIT') {
             const waitMs = (err.retryAfterSec ?? Math.ceil(intervalMs / 1000)) * 1000;
-            setTicketStates((prev) => ({
-              ...prev,
-              [ticketNumber]: {
-                autoPolling: true,
-                rateLimited: true,
-                retryAfterSec: err.retryAfterSec,
-              },
-            }));
+            const nextPollAt = Date.now() + waitMs;
+            updateTicketPollState(ticketNumber, {
+              autoPolling: true,
+              rateLimited: true,
+              retryAfterSec: err.retryAfterSec,
+              statusMessage: `Слишком частый опрос. Повтор через ${err.retryAfterSec ?? Math.ceil(waitMs / 1000)} сек`,
+              nextPollAt,
+            });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
             await sleep(waitMs);
             continue;
@@ -98,15 +140,11 @@ export default function App() {
 
       return null;
     },
-    [config, queryClient]
+    [config, queryClient, updateTicketPollState]
   );
 
   const handleFetchTicket = useCallback(
-    async (ticketNumber) => {
-      setTicketStates((prev) => ({
-        ...prev,
-        [ticketNumber]: { loading: true, autoPolling: true },
-      }));
+    async (ticketNumber, { autoStartTicket2 = true } = {}) => {
       setGlobalError(null);
 
       try {
@@ -125,32 +163,54 @@ export default function App() {
             acceptanceStatusOK: data.acceptanceStatusOK,
             usedFallback: data.usedFallback,
             ticketXml: data.ticketXml,
+            statusMessage: `Тикет ${ticketNumber} получен`,
+            nextPollAt: null,
           },
         }));
         queryClient.invalidateQueries({ queryKey: ['last-file'] });
-        showNotification(`${data.message}. Квитанция отображена на странице.`, 'success');
+        showNotification(data.message, 'success');
+
+        if (
+          autoStartTicket2 &&
+          ticketNumber === 1 &&
+          data.acceptanceStatusOK &&
+          ticketCount >= 2
+        ) {
+          showNotification('Запуск автоопроса тикета 2…', 'info');
+          await handleFetchTicket(2, { autoStartTicket2: false });
+        }
       } catch (error) {
         const err = parseApiError(error);
         setTicketStates((prev) => ({
           ...prev,
-          [ticketNumber]: { loading: false, autoPolling: false, error: err },
+          [ticketNumber]: {
+            loading: false,
+            autoPolling: false,
+            error: err,
+            statusMessage: err.message,
+            nextPollAt: null,
+          },
         }));
         setGlobalError(err);
         showNotification(err.message, 'error');
       }
     },
-    [pollTicketUntilReady, queryClient]
+    [pollTicketUntilReady, queryClient, ticketCount]
   );
 
   const uploadMutation = useMutation({
     mutationFn: uploadFile,
-    onSuccess: (data) => {
-      setUploadSuccess(data.success);
+    onMutate: () => {
+      setUploadPhase('queued');
       setTicketStates({});
+    },
+    onSuccess: (data) => {
+      setUploadPhase(data.phase || (data.success ? 'completed' : 'failed'));
+      setUploadSuccess(data.success);
       queryClient.invalidateQueries({ queryKey: ['last-file'] });
 
       if (data.success) {
-        showNotification('Файл отправлен в БКИ', 'success');
+        showNotification('Файл отправлен в БКИ. Запуск автоопроса тикета 1…', 'success');
         setGlobalError(null);
         if (data.filename) {
           handleFetchTicket(1);
@@ -163,10 +223,11 @@ export default function App() {
           body: data.body,
         };
         setGlobalError(err);
-        showNotification(data.message || 'Ошибка при отправке, данные сохранены в журнал', 'warning');
+        showNotification(data.message || 'Ошибка при отправке', 'warning');
       }
     },
     onError: (error) => {
+      setUploadPhase('failed');
       const err = parseApiError(error);
       setGlobalError(err);
       showNotification(err.message, 'error');
@@ -223,10 +284,10 @@ export default function App() {
     <Box sx={{ minHeight: '100vh', py: 4 }}>
       <Container maxWidth="md">
         <Typography variant="h4" align="center" gutterBottom color="primary">
-          НБКИ — Отправка XML и получение квитанций
+          НБКИ — Отправка XML и получение тикетов
         </Typography>
         <Typography variant="body1" align="center" color="text.secondary" sx={{ mb: 3 }}>
-          Загрузите XML, отправьте его в БКИ и получайте квитанции.
+          Загрузите XML, отправьте в БКИ — тикеты 1 и 2 запрашиваются автоматически.
         </Typography>
 
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
@@ -237,6 +298,7 @@ export default function App() {
             onFileSelect={handleFileSelect}
             onUpload={handleUpload}
             isUploading={uploadMutation.isPending}
+            uploadPhase={uploadPhase}
             lastUploadedFile={lastUploadedFile}
             uploadSuccess={uploadSuccess}
           />
@@ -247,10 +309,10 @@ export default function App() {
             ticketStates={ticketStates}
             submission={lastFileData?.submission}
             pollIntervals={{
-              ticket1Ms: config?.ticket1PollIntervalMs,
-              ticket2Ms: config?.ticket2PollIntervalMs,
+              ticket1Ms: config?.ticket1PollIntervalMs ?? 30000,
+              ticket2Ms: config?.ticket2PollIntervalMs ?? 150000,
             }}
-            onFetchTicket={handleFetchTicket}
+            onFetchTicket={(num) => handleFetchTicket(num)}
             onDownload={handleDownload}
           />
         </Box>

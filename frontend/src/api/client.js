@@ -5,6 +5,10 @@ const api = axios.create({
   timeout: 120000,
 });
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export function parseApiError(error) {
   if (error.response?.data) {
     const data = error.response.data;
@@ -37,13 +41,66 @@ export function parseApiError(error) {
   };
 }
 
+export async function getUploadStatus() {
+  const { data } = await api.get('/upload/status');
+  return data;
+}
+
 export async function uploadFile(file) {
   const formData = new FormData();
   formData.append('file', file);
+
   const { data } = await api.post('/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
   });
-  return data;
+
+  if (!data.accepted) {
+    return data;
+  }
+
+  const pollIntervalMs = 2000;
+  const deadline = Date.now() + 600000;
+
+  while (Date.now() < deadline) {
+    const status = await getUploadStatus();
+    const phase = status.phase;
+
+    if (phase === 'completed') {
+      return {
+        success: status.uploadSuccess,
+        accepted: true,
+        phase: 'completed',
+        status: status.uploadSuccess ? 200 : 0,
+        statusText: status.uploadSuccess ? 'OK' : 'Error',
+        message: status.message || (status.uploadSuccess ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке'),
+        body: status.submission?.uploadResponse ?? null,
+        filename: status.outputFilename,
+        documentBaseName: status.documentBaseName,
+      };
+    }
+
+    if (phase === 'failed') {
+      return {
+        success: false,
+        accepted: true,
+        phase: 'failed',
+        status: 0,
+        statusText: 'Error',
+        message: status.error || status.message || 'Ошибка подготовки или отправки',
+        body: status.error,
+        filename: null,
+        documentBaseName: status.documentBaseName,
+      };
+    }
+
+    await sleep(pollIntervalMs);
+  }
+
+  throw parseApiError({
+    code: 'UPLOAD_TIMEOUT',
+    message: 'Превышено время ожидания завершения отправки (10 мин)',
+  });
 }
 
 export async function fetchTicket(ticketNumber) {

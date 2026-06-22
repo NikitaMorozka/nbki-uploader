@@ -20,8 +20,67 @@ const upload = multer({
   limits: { fileSize: config.maxFileSizeMb * 1024 * 1024 },
 });
 
+let uploadJobRunning = false;
+
+async function runUploadJob(xmlPath, originalName, documentBaseName) {
+  uploadJobRunning = true;
+
+  try {
+    submissionStorage.updateUpload({
+      phase: 'processing',
+      message: 'Подпись, упаковка и шифрование XML…',
+      error: null,
+    });
+
+    const result = await nbkiService.uploadFile(xmlPath, originalName);
+
+    if (result.outputFilename) {
+      fileStorage.saveLastUploadedFile(result.outputFilename);
+    }
+
+    submissionStorage.updateUpload({
+      phase: 'completed',
+      message: result.success ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке в НБКИ',
+      uploadSuccess: result.success,
+      uploadResponse: result.body,
+      outputFilename: result.outputFilename || null,
+      error: result.success ? null : (result.body || result.statusText),
+    });
+
+    logger.info('Фоновая отправка завершена', {
+      documentBaseName,
+      success: result.success,
+      outputFilename: result.outputFilename,
+    });
+  } catch (err) {
+    logger.error('Фоновая отправка: ошибка', { error: err.message });
+    submissionStorage.updateUpload({
+      phase: 'failed',
+      message: 'Ошибка подготовки или отправки',
+      uploadSuccess: false,
+      error: err.message,
+    });
+  } finally {
+    uploadJobRunning = false;
+    try {
+      if (fs.existsSync(xmlPath)) {
+        fs.unlinkSync(xmlPath);
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
 router.post('/upload', upload.single('file'), async (req, res, next) => {
   try {
+    if (uploadJobRunning) {
+      return res.status(409).json({
+        success: false,
+        message: 'Уже выполняется отправка другого файла. Дождитесь завершения.',
+      });
+    }
+
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Файл не выбран' });
     }
@@ -31,51 +90,51 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Допустим только XML-файл' });
     }
 
+    const documentBaseName = path.basename(originalName, path.extname(originalName));
     const tempPath = req.file.path;
     const xmlPath = path.join(uploadDir, originalName);
     if (tempPath !== xmlPath) {
       fs.renameSync(tempPath, xmlPath);
     }
 
-    const result = await nbkiService.uploadFile(xmlPath, originalName);
-
-    if (result.outputFilename) {
-      fileStorage.saveLastUploadedFile(result.outputFilename);
-    }
-
     submissionStorage.createSubmission({
-      outputFilename: result.outputFilename || null,
-      documentBaseName: result.documentBaseName,
-      originalName: result.originalName,
-      uploadResponse: result.body,
-      uploadSuccess: result.success,
+      outputFilename: null,
+      documentBaseName,
+      originalName,
+      uploadSuccess: false,
+      uploadPhase: 'queued',
+      uploadMessage: 'Файл принят, начинается обработка…',
     });
 
-    logger.info('Результат отправки файла', {
-      filename: originalName,
-      outputFilename: result.outputFilename,
-      success: result.success,
-      httpStatus: result.status,
+    res.status(202).json({
+      success: true,
+      accepted: true,
+      phase: 'queued',
+      documentBaseName,
+      message: 'Файл принят. Идёт подпись, шифрование и отправка в НБКИ…',
     });
 
-    return res.json({
-      success: result.success,
-      status: result.status,
-      statusText: result.statusText,
-      message: result.success ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке файла',
-      body: result.body,
-      filename: result.outputFilename,
+    setImmediate(() => {
+      runUploadJob(xmlPath, originalName, documentBaseName);
     });
   } catch (err) {
     next(err);
   }
 });
 
+router.get('/upload/status', (_req, res) => {
+  res.json({
+    success: true,
+    ...submissionStorage.getUploadStatus(),
+    submission: submissionStorage.getState(),
+  });
+});
+
 router.get('/ticket/:number', async (req, res, next) => {
   try {
     const ticketNumber = parseInt(req.params.number, 10);
     if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
-      return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
     }
 
     const lastFile = fileStorage.getLastUploadedFile();
@@ -110,10 +169,10 @@ router.get('/ticket/:number', async (req, res, next) => {
       statusText: result.statusText,
       message:
         result.status === 200
-          ? `Квитанция ${ticketNumber} успешно получена`
+          ? `Тикет ${ticketNumber} успешно получен`
           : result.notReady
-          ? `Извещение ${ticketNumber} ещё не готово (HTTP 404)`
-          : `Ошибка получения квитанции ${ticketNumber}`,
+          ? `Тикет ${ticketNumber} ещё не готов (HTTP 404)`
+          : `Ошибка получения тикета ${ticketNumber}`,
       ticketNumber,
       filename: lastFile,
       acceptanceStatusOK: result.acceptanceStatusOK,
@@ -141,12 +200,12 @@ router.get('/ticket/:number/file', (req, res, next) => {
   try {
     const ticketNumber = parseInt(req.params.number, 10);
     if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
-      return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
     }
 
     const prepared = nbkiService.getDecryptedTicketFile(ticketNumber);
     if (!prepared) {
-      return res.status(404).json({ success: false, message: `Квитанция ${ticketNumber} не найдена на сервере` });
+      return res.status(404).json({ success: false, message: `Тикет ${ticketNumber} не найден на сервере` });
     }
 
     res.json({
@@ -168,12 +227,12 @@ router.get('/ticket/:number/xml', (req, res, next) => {
   try {
     const ticketNumber = parseInt(req.params.number, 10);
     if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
-      return res.status(400).json({ success: false, message: 'Некорректный номер квитанции' });
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
     }
 
     const ticketXml = nbkiService.getTicketXmlContent(ticketNumber);
     if (!ticketXml) {
-      return res.status(404).json({ success: false, message: `XML квитанции ${ticketNumber} не найден` });
+      return res.status(404).json({ success: false, message: `XML тикета ${ticketNumber} не найден` });
     }
 
     const ticket = submissionStorage.getTicketState(ticketNumber);
@@ -194,6 +253,7 @@ router.get('/last-file', (_req, res) => {
     filename: fileStorage.getLastUploadedFile(),
     ticketCount: config.ticketCount,
     submission: submissionStorage.getState(),
+    upload: submissionStorage.getUploadStatus(),
   });
 });
 
@@ -203,6 +263,7 @@ router.get('/config', (_req, res) => {
     ticketCount: config.ticketCount,
     ticket1PollIntervalMs: config.ticket1PollIntervalMs,
     ticket2PollIntervalMs: config.ticket2PollIntervalMs,
+    uploadPollIntervalMs: 2000,
   });
 });
 

@@ -290,10 +290,6 @@ class NbkiService {
     const documentBaseName = path.basename(originalName, path.extname(originalName));
     journalService.prepareDocumentDir(documentBaseName);
 
-    const xmlBuffer = fs.readFileSync(filePath);
-    journalService.saveBuffer(documentBaseName, originalName, xmlBuffer);
-
-    const workDir = path.dirname(filePath);
     const xmlPath = filePath;
     let sigPath = null;
     let zipPath = null;
@@ -313,9 +309,7 @@ class NbkiService {
       encPath = result.encPath;
 
       const zipBuffer = fs.readFileSync(zipPath);
-      const encBuffer = fs.readFileSync(encPath);
-      journalService.saveBuffer(documentBaseName, `${documentBaseName}.zip`, zipBuffer);
-      journalService.saveBuffer(documentBaseName, `${documentBaseName}.zip.enc`, encBuffer);
+      journalService.saveZip(documentBaseName, zipBuffer);
 
       try {
         uploadResult = await this.uploadEncryptedFile(encPath);
@@ -330,8 +324,6 @@ class NbkiService {
         };
       }
 
-      journalService.saveText(documentBaseName, 'upload-response.txt', uploadResult.body || '');
-
       return {
         ...uploadResult,
         outputFilename: path.basename(encPath),
@@ -340,7 +332,6 @@ class NbkiService {
       };
     } catch (transformErr) {
       logger.error('Ошибка подготовки файла', { error: transformErr.message });
-      journalService.saveText(documentBaseName, 'transform-error.txt', transformErr.message);
       return {
         status: 0,
         statusText: 'Transform Error',
@@ -352,7 +343,10 @@ class NbkiService {
         originalName,
       };
     } finally {
-      cleanupFiles([xmlPath, sigPath, zipPath, encPath]);
+      cleanupFiles([sigPath, zipPath, encPath]);
+      if (xmlPath !== filePath) {
+        cleanupFiles([xmlPath]);
+      }
     }
   }
 
@@ -420,9 +414,6 @@ class NbkiService {
         state?.documentBaseName || uploadedFilename.replace(/\.zip\.enc$/i, '');
       if (documentBaseName) {
         journalService.saveTicketZip(documentBaseName, ticketNumber, prepared.buffer);
-        if (ticketXml) {
-          journalService.saveText(documentBaseName, `ticket${ticketNumber}.xml`, ticketXml);
-        }
       }
 
       submissionStorage.recordTicketDownload(ticketNumber, {

@@ -16,6 +16,7 @@ export default function UploadSection({
   onFileSelect,
   onUpload,
   isUploading,
+  uploadPhase,
   lastUploadedFile,
   uploadSuccess,
 }) {
@@ -64,6 +65,12 @@ export default function UploadSection({
             Отправка в БКИ
           </Button>
         </Box>
+
+        {isUploading && (
+          <Typography variant="body2" color="primary.main" sx={{ mb: 1 }}>
+            Подпись, шифрование и отправка в НБКИ…
+          </Typography>
+        )}
 
         {uploadSuccess && (
           <Chip label="Файл успешно отправлен" color="success" sx={{ mb: 1 }} />

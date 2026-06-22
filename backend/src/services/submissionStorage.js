@@ -43,12 +43,18 @@ class SubmissionStorageService {
 
   createSubmission(meta) {
     const state = {
-      filename: meta.outputFilename,
+      filename: meta.outputFilename || null,
       documentBaseName: meta.documentBaseName,
       originalName: meta.originalName,
       uploadSuccess: meta.uploadSuccess ?? false,
       uploadedAt: new Date().toISOString(),
-      uploadResponse: meta.uploadResponse,
+      uploadResponse: meta.uploadResponse ?? null,
+      upload: {
+        phase: meta.uploadPhase || (meta.uploadSuccess ? 'completed' : 'idle'),
+        message: meta.uploadMessage || null,
+        error: meta.uploadError || null,
+        updatedAt: new Date().toISOString(),
+      },
       tickets: {
         1: this._emptyTicket(),
         2: this._emptyTicket(),
@@ -58,9 +64,46 @@ class SubmissionStorageService {
     logger.info('Создана запись отправки', {
       filename: meta.outputFilename,
       documentBaseName: meta.documentBaseName,
-      uploadSuccess: state.uploadSuccess,
+      uploadPhase: state.upload.phase,
     });
     return state;
+  }
+
+  updateUpload(patch) {
+    const state = this._read();
+    if (!state) return null;
+    state.upload = {
+      ...state.upload,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    if (patch.uploadSuccess != null) {
+      state.uploadSuccess = patch.uploadSuccess;
+    }
+    if (patch.uploadResponse != null) {
+      state.uploadResponse = patch.uploadResponse;
+    }
+    if (patch.outputFilename != null) {
+      state.filename = patch.outputFilename;
+    }
+    this._write(state);
+    return state.upload;
+  }
+
+  getUploadStatus() {
+    const state = this._read();
+    if (!state) {
+      return { phase: 'idle', message: 'Нет активной отправки' };
+    }
+    return {
+      phase: state.upload?.phase || 'idle',
+      message: state.upload?.message || null,
+      error: state.upload?.error || null,
+      uploadSuccess: state.uploadSuccess ?? false,
+      outputFilename: state.filename || null,
+      documentBaseName: state.documentBaseName || null,
+      updatedAt: state.upload?.updatedAt || null,
+    };
   }
 
   getState() {
@@ -80,13 +123,13 @@ class SubmissionStorageService {
 
     const ticket = state.tickets[ticketNumber];
     if (!ticket) {
-      return { allowed: false, reason: 'Некорректный номер квитанции' };
+      return { allowed: false, reason: 'Некорректный номер тикета' };
     }
 
     if (ticket.downloadedAt) {
       return {
         allowed: false,
-        reason: `Квитанция ${ticketNumber} уже получена.`,
+        reason: `Тикет ${ticketNumber} уже получен.`,
       };
     }
 
@@ -95,7 +138,13 @@ class SubmissionStorageService {
       if (!t1?.downloadedAt) {
         return {
           allowed: false,
-          reason: 'Сначала получите квитанцию 1.',
+          reason: 'Сначала получите тикет 1.',
+        };
+      }
+      if (!t1?.acceptanceStatusOK) {
+        return {
+          allowed: false,
+          reason: 'Тикет 2 доступен только при acceptanceStatusOK в тикете 1.',
         };
       }
     }
@@ -107,9 +156,13 @@ class SubmissionStorageService {
       const elapsed = Date.now() - new Date(ticket.lastPollAt).getTime();
       if (elapsed < intervalMs) {
         const retryAfterSec = Math.ceil((intervalMs - elapsed) / 1000);
+        const intervalLabel =
+          intervalMs >= 60000
+            ? `${intervalMs / 60000} мин`
+            : `${intervalMs / 1000} сек`;
         return {
           allowed: false,
-          reason: `Опрос квитанции ${ticketNumber} не чаще 1 раза в ${intervalMs / 60000} мин.`,
+          reason: `Опрос тикета ${ticketNumber} не чаще 1 раза в ${intervalLabel}.`,
           retryAfterSec,
         };
       }
@@ -140,7 +193,7 @@ class SubmissionStorageService {
       ticketXmlContent: meta.ticketXmlContent ?? null,
     };
     this._write(state);
-    logger.info('Квитанция сохранена', { ticketNumber, ...meta });
+    logger.info('Тикет сохранён', { ticketNumber, ...meta });
   }
 
   saveTicketFile(ticketNumber, buffer, filename) {

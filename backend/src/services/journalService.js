@@ -13,7 +13,7 @@ class JournalService {
     return path.join(this.getYearDir(), documentBaseName);
   }
 
-  /** Создаёт папку документа, при повторной отправке перезаписывает содержимое */
+  /** Папка документа: только 3 файла — .zip, _ticket1.zip, _ticket2.zip */
   prepareDocumentDir(documentBaseName) {
     const dir = this.getDocumentDir(documentBaseName);
     if (fs.existsSync(dir)) {
@@ -35,41 +35,12 @@ class JournalService {
     return filePath;
   }
 
-  saveText(documentBaseName, filename, text) {
-    return this.saveBuffer(documentBaseName, filename, Buffer.from(String(text ?? ''), 'utf8'));
-  }
-
-  saveSubmissionPackage(documentBaseName, meta) {
-    const { originalName, xmlBuffer, zipBuffer, encBuffer, uploadResponse, uploadSuccess } = meta;
-
-    if (xmlBuffer) {
-      this.saveBuffer(documentBaseName, originalName || `${documentBaseName}.xml`, xmlBuffer);
-    }
-    if (zipBuffer) {
-      this.saveBuffer(documentBaseName, `${documentBaseName}.zip`, zipBuffer);
-    }
-    if (encBuffer) {
-      this.saveBuffer(documentBaseName, `${documentBaseName}.zip.enc`, encBuffer);
-    }
-
-    this.saveText(
-      documentBaseName,
-      'upload-meta.json',
-      JSON.stringify({
-        documentBaseName,
-        originalName,
-        uploadSuccess,
-        uploadedAt: new Date().toISOString(),
-      }, null, 2)
-    );
-
-    if (uploadResponse != null) {
-      this.saveText(documentBaseName, 'upload-response.txt', uploadResponse);
-    }
+  saveZip(documentBaseName, zipBuffer) {
+    return this.saveBuffer(documentBaseName, `${documentBaseName}.zip`, zipBuffer);
   }
 
   saveTicketZip(documentBaseName, ticketNumber, zipBuffer) {
-    return this.saveBuffer(documentBaseName, `ticket${ticketNumber}.zip`, zipBuffer);
+    return this.saveBuffer(documentBaseName, `${documentBaseName}_ticket${ticketNumber}.zip`, zipBuffer);
   }
 }
 

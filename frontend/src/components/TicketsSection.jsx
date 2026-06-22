@@ -10,49 +10,79 @@ import {
   Stack,
   Alert,
   Paper,
+  LinearProgress,
 } from '@mui/material';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
-import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
 import InfoIcon from '@mui/icons-material/Info';
 import AutorenewIcon from '@mui/icons-material/Autorenew';
+import TimerIcon from '@mui/icons-material/Timer';
 
-function TicketStatus({ status }) {
+function formatInterval(ms) {
+  if (ms >= 60000) {
+    const min = ms / 60000;
+    return Number.isInteger(min) ? `${min} мин` : `${min} мин`;
+  }
+  return `${ms / 1000} сек`;
+}
+
+function formatCountdown(nextPollAt, nowMs) {
+  if (!nextPollAt) return null;
+  const sec = Math.max(0, Math.ceil((nextPollAt - nowMs) / 1000));
+  if (sec <= 0) return 'скоро…';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s} сек`;
+}
+
+function TicketStatus({ status, intervalMs }) {
   if (!status) return null;
+
   if (status.loading || status.autoPolling) {
     return (
-      <Chip
-        icon={<AutorenewIcon />}
-        label={status.autoPolling ? 'Автоопрос…' : 'Загрузка…'}
-        size="small"
-      />
-    );
-  }
-  if (status.success) {
-    return (
-      <Stack direction="row" spacing={1} flexWrap="wrap">
-        <Chip icon={<CheckCircleIcon />} label="Получено" color="success" size="small" />
-        {status.acceptanceStatusOK && (
-          <Chip label="acceptanceStatusOK" color="success" variant="outlined" size="small" />
-        )}
-        {status.usedFallback && (
-          <Chip label="fallback URL (.zip)" size="small" variant="outlined" />
+      <Stack spacing={0.5}>
+        <Chip
+          icon={<AutorenewIcon />}
+          label={status.autoPolling ? 'Автоопрос' : 'Загрузка…'}
+          size="small"
+          color="primary"
+        />
+        {status.pollAttempt > 0 && (
+          <Typography variant="caption" color="text.secondary">
+            Попытка {status.pollAttempt} · интервал {formatInterval(intervalMs)}
+          </Typography>
         )}
       </Stack>
     );
   }
-  if (status.notReady) {
-    return <Chip icon={<InfoIcon />} label="404 — ещё не готово" color="warning" size="small" />;
+
+  if (status.success) {
+    return (
+      <Stack direction="row" spacing={1} flexWrap="wrap">
+        <Chip icon={<CheckCircleIcon />} label="Получен" color="success" size="small" />
+        {status.acceptanceStatusOK && (
+          <Chip label="acceptanceStatusOK" color="success" variant="outlined" size="small" />
+        )}
+        {status.usedFallback && (
+          <Chip label="fallback (.zip)" size="small" variant="outlined" />
+        )}
+      </Stack>
+    );
   }
+
+  if (status.notReady) {
+    return <Chip icon={<InfoIcon />} label="404 — ещё не готов" color="warning" size="small" />;
+  }
+
   if (status.rateLimited) {
     return (
       <Chip
-        icon={<InfoIcon />}
+        icon={<TimerIcon />}
         label={
           status.retryAfterSec
-            ? `Опрос через ${status.retryAfterSec} сек`
+            ? `Пауза ${status.retryAfterSec} сек`
             : 'Слишком частый опрос'
         }
         color="warning"
@@ -60,6 +90,7 @@ function TicketStatus({ status }) {
       />
     );
   }
+
   if (status.error) {
     return (
       <Chip
@@ -70,14 +101,30 @@ function TicketStatus({ status }) {
       />
     );
   }
+
   return null;
 }
 
-function getPollCooldownSec(stored, intervalMs, nowMs) {
-  if (!stored?.lastPollAt || stored?.downloadedAt) return 0;
-  const elapsed = nowMs - new Date(stored.lastPollAt).getTime();
-  if (elapsed >= intervalMs) return 0;
-  return Math.ceil((intervalMs - elapsed) / 1000);
+function PollProgressBar({ nextPollAt, intervalMs, nowMs, autoPolling }) {
+  if (!autoPolling || !nextPollAt || !intervalMs) return null;
+
+  const remaining = Math.max(0, nextPollAt - nowMs);
+  const progress = Math.min(100, Math.max(0, ((intervalMs - remaining) / intervalMs) * 100));
+  const countdown = formatCountdown(nextPollAt, nowMs);
+
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+        <Typography variant="caption" color="text.secondary">
+          До следующего опроса
+        </Typography>
+        <Typography variant="caption" color="primary.main" fontWeight="medium">
+          {countdown}
+        </Typography>
+      </Stack>
+      <LinearProgress variant="determinate" value={progress} sx={{ height: 6, borderRadius: 1 }} />
+    </Box>
+  );
 }
 
 export default function TicketsSection({
@@ -92,9 +139,9 @@ export default function TicketsSection({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
   const ticket1 = submission?.tickets?.[1];
-  const ticket2Allowed = Boolean(ticket1?.downloadedAt);
-  const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 60000;
-  const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 300000;
+  const ticket2Allowed = Boolean(ticket1?.downloadedAt && ticket1?.acceptanceStatusOK);
+  const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 30000;
+  const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 150000;
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -105,13 +152,14 @@ export default function TicketsSection({
     <Card>
       <CardContent>
         <Typography variant="h6" gutterBottom>
-          Получение квитанций
+          Получение тикетов
         </Typography>
 
         <Alert severity="info" sx={{ mb: 2 }}>
-          «Получить квитанцию» — автоматический опрос до первого успешного ответа (не 404), затем
-          XML отображается на странице. «Скачать ZIP» — сохранение архива. Квитанция 2 доступна
-          после получения квитанции 1.
+          После успешной отправки XML тикет 1 опрашивается автоматически каждые{' '}
+          <strong>{formatInterval(ticket1IntervalMs)}</strong>
+          . Тикет 2 — каждые <strong>{formatInterval(ticket2IntervalMs)}</strong>, только если в
+          тикете 1 есть <code>acceptanceStatusOK</code>.
         </Alert>
 
         {!enabled && (
@@ -126,13 +174,13 @@ export default function TicketsSection({
             const stored = submission?.tickets?.[num];
             const alreadyDownloaded = Boolean(stored?.downloadedAt);
             const intervalMs = num === 1 ? ticket1IntervalMs : ticket2IntervalMs;
-            const cooldownSec = getPollCooldownSec(stored, intervalMs, nowMs);
             const ticketXml = state.ticketXml || stored?.ticketXmlContent;
+            const isAutoPolling = Boolean(state.autoPolling);
             const disabledReason =
-              num === 2 && !ticket2Allowed
-                ? 'Сначала получите квитанцию 1'
-                : cooldownSec > 0
-                ? `Повторный опрос через ${cooldownSec} сек`
+              num === 2 && !ticket2Allowed && !alreadyDownloaded
+                ? ticket1?.downloadedAt
+                  ? 'Нет acceptanceStatusOK в тикете 1'
+                  : 'Сначала получите тикет 1'
                 : null;
 
             return (
@@ -142,6 +190,8 @@ export default function TicketsSection({
                   p: 1.5,
                   bgcolor: 'grey.50',
                   borderRadius: 2,
+                  border: isAutoPolling ? '1px solid' : 'none',
+                  borderColor: 'primary.light',
                 }}
               >
                 <Box
@@ -150,7 +200,7 @@ export default function TicketsSection({
                     flexWrap: 'wrap',
                     gap: 1.5,
                     alignItems: 'center',
-                    mb: ticketXml ? 1.5 : 0,
+                    mb: 1,
                   }}
                 >
                   <Button
@@ -169,29 +219,22 @@ export default function TicketsSection({
                       state.loading ||
                       state.autoPolling ||
                       alreadyDownloaded ||
-                      Boolean(disabledReason && num === 2) ||
-                      cooldownSec > 0
+                      Boolean(disabledReason)
                     }
-                    title={disabledReason || (alreadyDownloaded ? 'Уже получено' : '')}
+                    title={disabledReason || (alreadyDownloaded ? 'Уже получен' : '')}
                   >
-                    Получить квитанцию {num}
+                    Получить тикет {num}
                   </Button>
 
-                  <TicketStatus status={state} />
+                  <TicketStatus status={state} intervalMs={intervalMs} />
 
                   {alreadyDownloaded && !state.success && (
                     <Chip
                       icon={<CheckCircleIcon />}
-                      label="Сохранено на сервере"
+                      label="Сохранён в журнале"
                       color="success"
                       size="small"
                     />
-                  )}
-
-                  {disabledReason && enabled && !alreadyDownloaded && (
-                    <Typography variant="caption" color="text.secondary">
-                      {disabledReason}
-                    </Typography>
                   )}
 
                   {(state.success || alreadyDownloaded) && (
@@ -206,10 +249,30 @@ export default function TicketsSection({
                   )}
                 </Box>
 
+                {(state.statusMessage || isAutoPolling) && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+                    {state.statusMessage ||
+                      (isAutoPolling ? `Автоопрос каждые ${formatInterval(intervalMs)}` : '')}
+                  </Typography>
+                )}
+
+                {disabledReason && enabled && !alreadyDownloaded && !isAutoPolling && (
+                  <Typography variant="caption" color="warning.main" display="block">
+                    {disabledReason}
+                  </Typography>
+                )}
+
+                <PollProgressBar
+                  nextPollAt={state.nextPollAt}
+                  intervalMs={state.pollIntervalMs || intervalMs}
+                  nowMs={nowMs}
+                  autoPolling={isAutoPolling}
+                />
+
                 {ticketXml && (
-                  <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'white' }}>
+                  <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'white', mt: 1.5 }}>
                     <Typography variant="subtitle2" gutterBottom>
-                      Содержимое квитанции {num} (XML)
+                      Содержимое тикета {num} (XML)
                     </Typography>
                     <Box
                       component="pre"
