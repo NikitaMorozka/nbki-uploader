@@ -16,10 +16,8 @@ export default function UploadSection({
   onFileSelect,
   onUpload,
   isUploading,
-  uploadPhase,
   lastUploadedFile,
   uploadSuccess,
-  uploadCommand,
 }) {
   const inputRef = useRef(null);
 
@@ -49,6 +47,7 @@ export default function UploadSection({
             variant="outlined"
             startIcon={<CloudUploadIcon />}
             onClick={() => inputRef.current?.click()}
+            sx={{ minWidth: 170 }}
           >
             Выбрать файл
           </Button>
@@ -62,6 +61,7 @@ export default function UploadSection({
             startIcon={isUploading ? <CircularProgress size={18} color="inherit" /> : <SendIcon />}
             onClick={onUpload}
             disabled={!selectedFile || isUploading}
+            sx={{ minWidth: 170 }}
           >
             Отправка в БКИ
           </Button>
@@ -81,29 +81,6 @@ export default function UploadSection({
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             Последний отправленный файл: <strong>{lastUploadedFile}</strong>
           </Typography>
-        )}
-
-        {uploadCommand && (
-          <Box sx={{ mt: 1 }}>
-            <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
-              Команда отправки (curl-cprocsp):
-            </Typography>
-            <Box
-              component="pre"
-              sx={{
-                m: 0,
-                p: 1.5,
-                fontSize: '0.7rem',
-                bgcolor: 'grey.100',
-                borderRadius: 1,
-                overflow: 'auto',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-all',
-              }}
-            >
-              {uploadCommand}
-            </Box>
-          </Box>
         )}
       </CardContent>
     </Card>

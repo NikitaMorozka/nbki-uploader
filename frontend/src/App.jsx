@@ -5,7 +5,6 @@ import UploadSection from './components/UploadSection';
 import JournalSearchSection from './components/JournalSearchSection';
 import TicketsSection from './components/TicketsSection';
 import ErrorAlert from './components/ErrorAlert';
-import DocsSection from './components/DocsSection';
 import {
   uploadFile,
   fetchTicket,
@@ -377,10 +376,8 @@ export default function App() {
             onFileSelect={handleFileSelect}
             onUpload={handleUpload}
             isUploading={uploadMutation.isPending}
-            uploadPhase={uploadPhase}
             lastUploadedFile={lastUploadedFile}
             uploadSuccess={uploadSuccess}
-            uploadCommand={config?.upload?.exampleCommand}
           />
 
           <JournalSearchSection
@@ -405,8 +402,6 @@ export default function App() {
             onDownload={handleDownload}
             ticketBaseUrls={config?.nbkiTicketBaseUrls}
           />
-
-          <DocsSection config={config} />
         </Box>
       </Container>
 

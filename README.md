@@ -132,7 +132,6 @@ TICKET2_POLL_INTERVAL_MS=300000   # 5 минут — тикет 2
 | `frontend/src/components/UploadSection.jsx` | Блок отправки |
 | `frontend/src/components/TicketsSection.jsx` | Тикеты, адреса, стоп |
 | `frontend/src/components/JournalSearchSection.jsx` | Поиск, скачивание ZIP |
-| `frontend/src/components/DocsSection.jsx` | Справка на странице |
 | `frontend/vite.config.js` | Прокси `/api` → backend |
 
 ---
