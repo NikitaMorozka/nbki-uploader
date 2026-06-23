@@ -202,6 +202,45 @@ class SubmissionStorageService {
     return path.resolve(filePath);
   }
 
+  activateDocument({ documentBaseName, outputFilename, originalName }) {
+    const existing = this._read();
+    const state = {
+      filename: outputFilename,
+      documentBaseName,
+      originalName: originalName || `${documentBaseName}.xml`,
+      uploadSuccess: true,
+      uploadedAt:
+        existing?.documentBaseName === documentBaseName && existing?.uploadedAt
+          ? existing.uploadedAt
+          : new Date().toISOString(),
+      uploadResponse: existing?.uploadResponse ?? null,
+      upload: {
+        phase: 'completed',
+        message: 'Документ выбран из журнала',
+        error: null,
+        updatedAt: new Date().toISOString(),
+      },
+      tickets: {
+        1: this._emptyTicket(),
+        2: this._emptyTicket(),
+      },
+    };
+    this._write(state);
+    logger.info('Активирован документ из журнала', { documentBaseName, outputFilename });
+    return state;
+  }
+
+  resetTickets() {
+    const state = this._read();
+    if (!state) return null;
+    state.tickets = {
+      1: this._emptyTicket(),
+      2: this._emptyTicket(),
+    };
+    this._write(state);
+    return state;
+  }
+
   getSavedTicketFile(ticketNumber) {
     const state = this._read();
     const ticket = state?.tickets?.[ticketNumber];

@@ -123,4 +123,14 @@ export async function getConfig() {
   return data;
 }
 
+export async function searchJournal(query) {
+  const { data } = await api.get('/journal/search', { params: { q: query } });
+  return data;
+}
+
+export async function refreshJournalTickets(documentBaseName, year) {
+  const { data } = await api.post('/journal/refresh', { documentBaseName, year });
+  return data;
+}
+
 export default api;

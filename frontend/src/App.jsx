@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
 import UploadSection from './components/UploadSection';
+import JournalSearchSection from './components/JournalSearchSection';
 import TicketsSection from './components/TicketsSection';
 import ErrorAlert from './components/ErrorAlert';
 import {
@@ -338,6 +339,14 @@ export default function App() {
             uploadPhase={uploadPhase}
             lastUploadedFile={lastUploadedFile}
             uploadSuccess={uploadSuccess}
+            uploadCommand={config?.upload?.exampleCommand}
+          />
+
+          <JournalSearchSection
+            onDocumentActivated={() => {
+              queryClient.invalidateQueries({ queryKey: ['last-file'] });
+              setTicketStates({});
+            }}
           />
 
           <TicketsSection

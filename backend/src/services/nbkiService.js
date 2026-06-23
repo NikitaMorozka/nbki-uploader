@@ -72,6 +72,28 @@ function createNbkiCurlCprocspArgs(url, encPath) {
   return args;
 }
 
+/** Человекочитаемая команда curl-cprocsp (как в документации НБКИ) */
+function formatCurlCprocspUploadCommand(url, encPath) {
+  const parts = [config.nbkiCurlCprocspCommand];
+  if (config.nbkiCurlCprocspInsecure) {
+    parts.push('--insecure');
+  }
+  if (config.nbkiCurlCprocspCert) {
+    parts.push('--cert', `"${config.nbkiCurlCprocspCert}"`);
+  }
+  if (config.nbkiCurlCprocspKeyPath) {
+    parts.push('--key', `"${config.nbkiCurlCprocspKeyPath}"`);
+  }
+  if (config.nbkiCurlCprocspCaPath) {
+    parts.push('--cacert', `"${config.nbkiCurlCprocspCaPath}"`);
+  }
+  parts.push('-F', `"file=@${path.resolve(encPath)}"`);
+  parts.push('-F', `"pathnm=${config.nbkiUploadPathnm}"`);
+  parts.push('-X', 'POST');
+  parts.push(url);
+  return parts.join(' ');
+}
+
 function createNbkiCurlCprocspDownloadArgs(url, outputPath) {
   const args = [];
   appendCurlCprocspTlsArgs(args);
@@ -194,7 +216,12 @@ function runCurlCprocspUpload(url, encPath) {
   }
 
   const args = createNbkiCurlCprocspArgs(url, encPath);
-  logger.info('Выполнение curl-cprocsp', { command: config.nbkiCurlCprocspCommand, args });
+  const shellCommand = formatCurlCprocspUploadCommand(url, encPath);
+  logger.info('Выполнение curl-cprocsp', {
+    command: config.nbkiCurlCprocspCommand,
+    args,
+    shellCommand,
+  });
 
   const result = spawnSync(config.nbkiCurlCprocspCommand, args, {
     encoding: 'utf8',
@@ -518,6 +545,36 @@ class NbkiService {
 
     const prepared = this.getDecryptedTicketFile(ticketNumber);
     return prepared?.ticketXml ?? null;
+  }
+
+  formatUploadCommand(encPath) {
+    const url = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+    return formatCurlCprocspUploadCommand(url, encPath);
+  }
+
+  async refreshJournalTickets(documentBaseName, year) {
+    const uploadedFilename = `${documentBaseName}.zip.enc`;
+    const results = {};
+
+    for (const ticketNumber of [1]) {
+      results[ticketNumber] = await this.fetchTicket(uploadedFilename, ticketNumber);
+      if (results[ticketNumber].status !== 200) {
+        break;
+      }
+    }
+
+    if (
+      results[1]?.status === 200 &&
+      results[1]?.acceptanceStatusOK
+    ) {
+      results[2] = await this.fetchTicket(uploadedFilename, 2);
+    }
+
+    return {
+      uploadedFilename,
+      results,
+      journal: journalService.getDocumentSnapshot(documentBaseName, year),
+    };
   }
 }
 

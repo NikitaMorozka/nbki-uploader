@@ -7,6 +7,7 @@ const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
 const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
+const journalService = require('../services/journalService');
 const { buildTicketUrls } = require('../utils/filename');
 
 const router = express.Router();
@@ -250,6 +251,98 @@ router.get('/ticket/:number/xml', (req, res, next) => {
   }
 });
 
+router.get('/journal/search', (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (!query) {
+    return res.status(400).json({ success: false, message: 'Укажите номер или имя XML' });
+  }
+
+  const matches = journalService.findDocuments(query);
+  const documents = matches.map((m) =>
+    journalService.getDocumentSnapshot(m.documentBaseName, m.year)
+  );
+
+  res.json({
+    success: true,
+    query,
+    count: documents.length,
+    documents,
+  });
+});
+
+function packTicketFetchResult(result, ticketNumber) {
+  return {
+    ticketNumber,
+    success: result.status === 200,
+    status: result.status,
+    statusText: result.statusText,
+    notReady: result.notReady,
+    acceptanceStatusOK: result.acceptanceStatusOK,
+    usedFallback: result.usedFallback,
+    fetchedUrl: result.fetchedUrl,
+    ticketUrls: result.ticketUrls,
+    ticketXml: result.ticketXml ?? null,
+    message:
+      result.status === 200
+        ? `Тикет ${ticketNumber} получен`
+        : result.notReady
+        ? `Тикет ${ticketNumber} ещё не готов (HTTP 404)`
+        : `Ошибка получения тикета ${ticketNumber}`,
+  };
+}
+
+router.post('/journal/refresh', async (req, res, next) => {
+  try {
+    const documentBaseName = String(req.body?.documentBaseName || '').trim();
+    const year = req.body?.year;
+
+    if (!documentBaseName) {
+      return res.status(400).json({ success: false, message: 'Укажите documentBaseName' });
+    }
+
+    const matches = journalService.findDocuments(documentBaseName).filter(
+      (m) => m.documentBaseName === documentBaseName
+    );
+    const match =
+      matches.find((m) => String(m.year) === String(year)) ||
+      matches[0];
+
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: `Папка документа «${documentBaseName}» не найдена в журнале`,
+      });
+    }
+
+    const uploadedFilename = `${documentBaseName}.zip.enc`;
+    fileStorage.saveLastUploadedFile(uploadedFilename);
+    submissionStorage.activateDocument({ documentBaseName, outputFilename: uploadedFilename });
+    submissionStorage.resetTickets();
+
+    const refresh = await nbkiService.refreshJournalTickets(documentBaseName, match.year);
+    const tickets = {};
+    for (const [num, result] of Object.entries(refresh.results)) {
+      tickets[num] = packTicketFetchResult(result, parseInt(num, 10));
+    }
+
+    res.json({
+      success: true,
+      refreshed: true,
+      documentBaseName,
+      year: match.year,
+      uploadedFilename,
+      uploadCommand: nbkiService.formatUploadCommand(
+        path.join(config.dataDir, 'uploads', uploadedFilename)
+      ),
+      tickets,
+      journal: refresh.journal,
+      submission: submissionStorage.getState(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/last-file', (_req, res) => {
   const filename = fileStorage.getLastUploadedFile();
   const ticketUrls = filename
@@ -271,6 +364,12 @@ router.get('/last-file', (_req, res) => {
 });
 
 router.get('/config', (_req, res) => {
+  const lastFile = fileStorage.getLastUploadedFile();
+  const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+  const exampleEncPath = lastFile
+    ? path.join(config.dataDir, 'uploads', lastFile)
+    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.enc');
+
   res.json({
     success: true,
     ticketCount: config.ticketCount,
@@ -279,6 +378,15 @@ router.get('/config', (_req, res) => {
     nbkiBaseUrl: config.nbkiBaseUrl,
     nbkiOutPath: config.nbkiOutPath,
     uploadPollIntervalMs: 2000,
+    upload: {
+      url: uploadUrl,
+      pathnm: config.nbkiUploadPathnm,
+      useCurlCprocsp: config.useNbkiCurlCprocsp,
+      curlCommand: config.nbkiCurlCprocspCommand,
+      cert: config.nbkiCurlCprocspCert || null,
+      exampleCommand: nbkiService.formatUploadCommand(exampleEncPath),
+      lastUploadedFile: lastFile,
+    },
   });
 });
 
