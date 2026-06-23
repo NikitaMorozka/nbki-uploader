@@ -35,6 +35,7 @@ function buildTicketUrls(baseUrl, outPath, uploadedFilename, ticketNumber) {
   const { primary, fallback } = buildTicketFilenames(uploadedFilename, ticketNumber);
   const pathBase = `${baseUrl.replace(/\/$/, '')}${outPath.startsWith('/') ? outPath : `/${outPath}`}`;
   return {
+    host: baseUrl,
     uploadedFilename,
     primary,
     fallback,
@@ -43,4 +44,26 @@ function buildTicketUrls(baseUrl, outPath, uploadedFilename, ticketNumber) {
   };
 }
 
-module.exports = { buildTicketFilenames, buildTicketUrls };
+/** Все цели опроса по всем площадкам (primary + fallback на каждой) */
+function buildTicketPollTargets(baseUrls, outPath, uploadedFilename, ticketNumber) {
+  const hosts = [];
+  const targets = [];
+  const seenUrls = new Set();
+
+  for (const baseUrl of baseUrls) {
+    const urls = buildTicketUrls(baseUrl, outPath, uploadedFilename, ticketNumber);
+    hosts.push(urls);
+
+    for (const variant of ['primary', 'fallback']) {
+      const url = variant === 'primary' ? urls.primaryUrl : urls.fallbackUrl;
+      const filename = variant === 'primary' ? urls.primary : urls.fallback;
+      if (seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      targets.push({ host: baseUrl, variant, url, filename });
+    }
+  }
+
+  return { hosts, targets };
+}
+
+module.exports = { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets };

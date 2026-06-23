@@ -103,8 +103,10 @@ export async function uploadFile(file) {
   });
 }
 
-export async function fetchTicket(ticketNumber) {
-  const { data } = await api.get(`/ticket/${ticketNumber}`);
+export async function fetchTicket(ticketNumber, { manual = false } = {}) {
+  const { data } = await api.get(`/ticket/${ticketNumber}`, {
+    params: manual ? { manual: 'true' } : {},
+  });
   return data;
 }
 
@@ -130,6 +132,13 @@ export async function searchJournal(query) {
 
 export async function refreshJournalTickets(documentBaseName, year) {
   const { data } = await api.post('/journal/refresh', { documentBaseName, year });
+  return data;
+}
+
+export async function downloadJournalFolder(documentBaseName, year) {
+  const { data } = await api.get('/journal/download', {
+    params: { documentBaseName, year },
+  });
   return data;
 }
 

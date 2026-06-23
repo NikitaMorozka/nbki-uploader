@@ -1,8 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawnSync } = require('child_process');
 const config = require('../config');
 const logger = require('../logger');
-const { buildTicketUrls } = require('../utils/filename');
+const { buildTicketPollTargets } = require('../utils/filename');
 const { extractTicketXml, hasAcceptanceStatusOK } = require('../utils/parseTicketXml');
 
 class JournalService {
@@ -101,8 +103,18 @@ class JournalService {
         2: { exists: false },
       },
       ticketUrls: {
-        1: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, uploadedFilename, 1),
-        2: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, uploadedFilename, 2),
+        1: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          uploadedFilename,
+          1
+        ),
+        2: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          uploadedFilename,
+          2
+        ),
       },
     };
 
@@ -131,6 +143,44 @@ class JournalService {
     }
 
     return snapshot;
+  }
+
+  /** ZIP-архив папки документа из журнала */
+  createDocumentArchive(documentBaseName, year) {
+    const dir = path.join(this.getJournalRoot(), String(year), documentBaseName);
+    if (!fs.existsSync(dir)) {
+      throw new Error(`Папка документа не найдена: ${dir}`);
+    }
+
+    const tmpZip = path.join(
+      os.tmpdir(),
+      `nbki-journal-${documentBaseName}-${Date.now()}.zip`
+    );
+    const parentDir = path.dirname(dir);
+    const folderName = path.basename(dir);
+
+    const result = spawnSync(config.zipCommand, ['-r', '-q', tmpZip, folderName], {
+      cwd: parentDir,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: config.commandTimeoutMs,
+    });
+
+    if (result.error) {
+      throw new Error(`Не удалось создать ZIP: ${result.error.message}`);
+    }
+    if (result.status !== 0 || !fs.existsSync(tmpZip)) {
+      const stderr = String(result.stderr || '').trim();
+      throw new Error(`Команда zip завершилась с ошибкой. ${stderr}`);
+    }
+
+    const buffer = fs.readFileSync(tmpZip);
+    fs.unlinkSync(tmpZip);
+    logger.info('Журнал: создан ZIP архив', { documentBaseName, year, bytes: buffer.length });
+    return {
+      buffer,
+      downloadFilename: `${documentBaseName}.zip`,
+    };
   }
 }
 

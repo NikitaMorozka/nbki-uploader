@@ -2,7 +2,7 @@
  * Тесты логики формирования имён квитанций.
  * Запуск: node src/utils/filename.test.js
  */
-const { buildTicketFilenames, buildTicketUrls } = require('./filename');
+const { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets } = require('./filename');
 
 const filename = '0001BB000001_20260101_181215.zip.p7m';
 
@@ -67,6 +67,18 @@ assert(
 assert(
   urls.fallbackUrl === 'https://reports.demo.nbki.ru/inout/outGUTDF/0001BB000001_20260101_181215_ticket1.zip',
   `fallback URL: got ${urls.fallbackUrl}`
+);
+
+const poll = buildTicketPollTargets(
+  ['https://reports.demo.nbki.ru', 'https://icrs.demo.nbki.ru'],
+  '/inout/outGUTDF',
+  '9N01BB000001_20260619_145401.zip.enc',
+  1
+);
+assert(poll.targets.length === 4, `poll targets count: got ${poll.targets.length}`);
+assert(
+  poll.targets.some((t) => t.url.includes('icrs.demo.nbki.ru') && t.url.endsWith('_ticket1.zip')),
+  'icrs fallback ticket1 URL missing'
 );
 
 console.log('Все тесты filename пройдены успешно');

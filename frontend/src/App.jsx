@@ -5,6 +5,7 @@ import UploadSection from './components/UploadSection';
 import JournalSearchSection from './components/JournalSearchSection';
 import TicketsSection from './components/TicketsSection';
 import ErrorAlert from './components/ErrorAlert';
+import DocsSection from './components/DocsSection';
 import {
   uploadFile,
   fetchTicket,
@@ -84,7 +85,7 @@ export default function App() {
   }, []);
 
   const pollTicketUntilReady = useCallback(
-    async (ticketNumber) => {
+    async (ticketNumber, { manual = false } = {}) => {
       const intervalMs =
         ticketNumber === 1
           ? config?.ticket1PollIntervalMs ?? 60000
@@ -95,11 +96,13 @@ export default function App() {
 
       updateTicketPollState(ticketNumber, {
         loading: true,
-        autoPolling: true,
+        autoPolling: !manual,
+        manualMode: manual,
         pollAttempt: 0,
         pollIntervalMs: intervalMs,
-        statusMessage: 'Запуск автоопроса…',
+        statusMessage: manual ? 'Ручной опрос…' : 'Запуск автоопроса…',
         nextPollAt: null,
+        stopped: false,
       });
 
       while (!pollAbortRef.current[ticketNumber]) {
@@ -111,7 +114,7 @@ export default function App() {
         });
 
         try {
-          const data = await fetchTicket(ticketNumber);
+          const data = await fetchTicket(ticketNumber, { manual });
 
           if (data.success) {
             return data;
@@ -120,13 +123,19 @@ export default function App() {
           if (data.notReady) {
             const nextPollAt = Date.now() + intervalMs;
             updateTicketPollState(ticketNumber, {
-              autoPolling: true,
+              autoPolling: !manual,
+              manualMode: manual,
               notReady: true,
               ticketUrls: data.ticketUrls,
-              statusMessage: `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
-              nextPollAt,
+              statusMessage: manual
+                ? `Тикет ${ticketNumber} не готов (404). Нажмите снова или дождитесь автоопроса`
+                : `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
+              nextPollAt: manual ? null : nextPollAt,
             });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
+
+            if (manual) break;
+
             const sleepResult = await sleepUntilAbort(intervalMs, ticketNumber, pollAbortRef);
             if (sleepResult === 'aborted') break;
             continue;
@@ -144,13 +153,17 @@ export default function App() {
             const waitMs = (err.retryAfterSec ?? Math.ceil(intervalMs / 1000)) * 1000;
             const nextPollAt = Date.now() + waitMs;
             updateTicketPollState(ticketNumber, {
-              autoPolling: true,
+              autoPolling: !manual,
+              manualMode: manual,
               rateLimited: true,
               retryAfterSec: err.retryAfterSec,
               statusMessage: `Слишком частый опрос. Повтор через ${err.retryAfterSec ?? Math.ceil(waitMs / 1000)} сек`,
-              nextPollAt,
+              nextPollAt: manual ? null : nextPollAt,
             });
             queryClient.invalidateQueries({ queryKey: ['last-file'] });
+
+            if (manual) break;
+
             const sleepResult = await sleepUntilAbort(waitMs, ticketNumber, pollAbortRef);
             if (sleepResult === 'aborted') break;
             continue;
@@ -180,18 +193,29 @@ export default function App() {
   );
 
   const handleFetchTicket = useCallback(
-    async (ticketNumber, { autoStartTicket2 = true } = {}) => {
+    async (ticketNumber, { manual = false } = {}) => {
       setGlobalError(null);
 
       try {
-        const data = await pollTicketUntilReady(ticketNumber);
-        if (!data) return;
+        const data = await pollTicketUntilReady(ticketNumber, { manual });
+        if (!data) {
+          setTicketStates((prev) => ({
+            ...prev,
+            [ticketNumber]: {
+              ...prev[ticketNumber],
+              loading: false,
+              autoPolling: false,
+            },
+          }));
+          return;
+        }
 
         setTicketStates((prev) => ({
           ...prev,
           [ticketNumber]: {
             loading: false,
             autoPolling: false,
+            manualMode: false,
             success: true,
             fileData: data.fileData,
             downloadFilename: data.downloadFilename,
@@ -199,6 +223,7 @@ export default function App() {
             acceptanceStatusOK: data.acceptanceStatusOK,
             usedFallback: data.usedFallback,
             fetchedUrl: data.fetchedUrl,
+            fetchedHost: data.fetchedHost,
             ticketUrls: data.ticketUrls,
             ticketXml: data.ticketXml,
             statusMessage: `Тикет ${ticketNumber} получен${data.fetchedUrl ? ` (${data.fetchedUrl})` : ''}`,
@@ -207,16 +232,6 @@ export default function App() {
         }));
         queryClient.invalidateQueries({ queryKey: ['last-file'] });
         showNotification(data.message, 'success');
-
-        if (
-          autoStartTicket2 &&
-          ticketNumber === 1 &&
-          data.acceptanceStatusOK &&
-          ticketCount >= 2
-        ) {
-          showNotification('Запуск автоопроса тикета 2…', 'info');
-          await handleFetchTicket(2, { autoStartTicket2: false });
-        }
       } catch (error) {
         const err = parseApiError(error);
         setTicketStates((prev) => ({
@@ -224,6 +239,7 @@ export default function App() {
           [ticketNumber]: {
             loading: false,
             autoPolling: false,
+            manualMode: false,
             error: err,
             statusMessage: err.message,
             nextPollAt: null,
@@ -233,8 +249,15 @@ export default function App() {
         showNotification(err.message, 'error');
       }
     },
-    [pollTicketUntilReady, queryClient, ticketCount]
+    [pollTicketUntilReady, queryClient]
   );
+
+  const startAutoPolling = useCallback(() => {
+    handleFetchTicket(1, { manual: false });
+    if (ticketCount >= 2) {
+      handleFetchTicket(2, { manual: false });
+    }
+  }, [handleFetchTicket, ticketCount]);
 
   const uploadMutation = useMutation({
     mutationFn: uploadFile,
@@ -248,10 +271,10 @@ export default function App() {
       queryClient.invalidateQueries({ queryKey: ['last-file'] });
 
       if (data.success) {
-        showNotification('Файл отправлен в БКИ. Запуск автоопроса тикета 1…', 'success');
+        showNotification('Файл отправлен в БКИ. Запуск автоопроса тикетов 1 и 2…', 'success');
         setGlobalError(null);
         if (data.filename) {
-          handleFetchTicket(1);
+          startAutoPolling();
         }
       } else {
         const err = {
@@ -319,14 +342,32 @@ export default function App() {
   };
 
   return (
-    <Box sx={{ minHeight: '100vh', py: 4 }}>
-      <Container maxWidth="md">
-        <Typography variant="h4" align="center" gutterBottom color="primary">
-          НБКИ — Отправка XML и получение тикетов
-        </Typography>
-        <Typography variant="body1" align="center" color="text.secondary" sx={{ mb: 3 }}>
-          Загрузите XML, отправьте в БКИ — тикеты 1 и 2 запрашиваются автоматически.
-        </Typography>
+    <Box
+      sx={{
+        minHeight: '100vh',
+        background: 'linear-gradient(160deg, #eef2ff 0%, #f3e5f5 45%, #e0f7fa 100%)',
+      }}
+    >
+      <Box
+        sx={{
+          background: 'linear-gradient(135deg, #1a237e 0%, #00838f 100%)',
+          color: 'white',
+          py: 4,
+          mb: 3,
+          boxShadow: '0 4px 24px rgba(26,35,126,0.25)',
+        }}
+      >
+        <Container maxWidth="md">
+          <Typography variant="h4" align="center" gutterBottom sx={{ color: 'white' }}>
+            НБКИ Uploader
+          </Typography>
+          <Typography variant="body1" align="center" sx={{ opacity: 0.92, maxWidth: 560, mx: 'auto' }}>
+            Отправка XML в БКИ, автоопрос тикетов на двух площадках и журнал отправок — всё в одном окне.
+          </Typography>
+        </Container>
+      </Box>
+
+      <Container maxWidth="md" sx={{ pb: 4 }}>
 
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
@@ -359,10 +400,13 @@ export default function App() {
               ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
               ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
             }}
-            onFetchTicket={(num) => handleFetchTicket(num)}
+            onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
             onStopPolling={handleStopPolling}
             onDownload={handleDownload}
+            ticketBaseUrls={config?.nbkiTicketBaseUrls}
           />
+
+          <DocsSection config={config} />
         </Box>
       </Container>
 

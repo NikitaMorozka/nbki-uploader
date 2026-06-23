@@ -7,7 +7,7 @@ const config = require('../config');
 const logger = require('../logger');
 const submissionStorage = require('./submissionStorage');
 const journalService = require('./journalService');
-const { buildTicketFilenames, buildTicketUrls } = require('../utils/filename');
+const { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets } = require('../utils/filename');
 const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
@@ -378,37 +378,39 @@ class NbkiService {
   }
 
   async fetchTicket(uploadedFilename, ticketNumber) {
-    const ticketUrls = buildTicketUrls(
-      config.nbkiBaseUrl,
+    const pollPlan = buildTicketPollTargets(
+      config.nbkiTicketBaseUrls,
       config.nbkiOutPath,
       uploadedFilename,
       ticketNumber
     );
-    const { primary, fallback } = ticketUrls;
 
     logger.info('Запрос тикета НБКИ', {
       ticketNumber,
       uploadedFilename,
-      primaryUrl: ticketUrls.primaryUrl,
-      fallbackUrl: ticketUrls.fallbackUrl,
+      hosts: pollPlan.hosts.map((h) => h.host),
+      targets: pollPlan.targets.map((t) => t.url),
     });
 
-    const baseUrl = `${config.nbkiBaseUrl}${config.nbkiOutPath}`;
     const ticketsDir = path.join(config.dataDir, 'tickets');
     if (!fs.existsSync(ticketsDir)) {
       fs.mkdirSync(ticketsDir, { recursive: true });
     }
 
-    const downloadTicket = async (name) => {
-      const localPath = path.join(ticketsDir, `fetch_${ticketNumber}_${name}`);
-      const url = `${baseUrl}/${encodeURIComponent(name)}`;
+    const downloadTicket = async (target) => {
+      const { url, filename } = target;
+      const localPath = path.join(
+        ticketsDir,
+        `fetch_${ticketNumber}_${Buffer.from(url).toString('base64url').slice(0, 24)}_${filename}`
+      );
 
       if (config.useNbkiCurlCprocsp) {
         const result = runCurlCprocspDownload(url, localPath);
         return {
+          ...target,
           status: result.status,
           statusText: result.statusText,
-          data: result.status === 200 ? fs.readFileSync(localPath) : null,
+          data: result.status === 200 && fs.existsSync(localPath) ? fs.readFileSync(localPath) : null,
           localPath: result.status === 200 ? localPath : null,
         };
       }
@@ -424,6 +426,7 @@ class NbkiService {
       }
 
       return {
+        ...target,
         status: response.status,
         statusText: response.statusText,
         data: response.status === 200 ? Buffer.from(response.data) : response.data,
@@ -432,17 +435,30 @@ class NbkiService {
       };
     };
 
-    let response = await downloadTicket(primary);
-    let usedFallback = false;
-    let downloadFilename = primary;
+    const attempts = await Promise.all(pollPlan.targets.map((target) => downloadTicket(target)));
+    const successAttempt = attempts.find((item) => item.status === 200 && item.data);
+    const response = successAttempt || attempts[attempts.length - 1];
+    const usedFallback = successAttempt ? successAttempt.variant === 'fallback' : false;
+    const downloadFilename = successAttempt?.filename || pollPlan.targets[0]?.filename;
+    const fetchedUrl = successAttempt?.url || null;
 
-    if (response.status === 404) {
-      usedFallback = true;
-      downloadFilename = fallback;
-      response = await downloadTicket(fallback);
+    for (const attempt of attempts) {
+      if (attempt.localPath && attempt !== successAttempt) {
+        cleanupFiles([attempt.localPath]);
+      }
     }
 
-    if (response.status === 200 && response.data) {
+    const ticketUrls = {
+      hosts: pollPlan.hosts,
+      targets: pollPlan.targets.map(({ host, variant, url, filename }) => ({
+        host,
+        variant,
+        url,
+        filename,
+      })),
+    };
+
+    if (response?.status === 200 && response.data) {
       const rawPath = submissionStorage.saveTicketFile(ticketNumber, response.data, downloadFilename);
       const prepared = prepareTicketDownload(rawPath, downloadFilename, ticketNumber);
 
@@ -483,24 +499,30 @@ class NbkiService {
         filePath: rawPath,
         wasDecrypted: prepared.wasDecrypted,
         ticketUrls,
-        fetchedUrl: usedFallback ? ticketUrls.fallbackUrl : ticketUrls.primaryUrl,
+        fetchedUrl,
+        fetchedHost: successAttempt?.host || null,
       };
     }
 
-    cleanupFiles([response.localPath]);
+    if (response?.localPath) {
+      cleanupFiles([response.localPath]);
+    }
+
+    const allNotReady = attempts.length > 0 && attempts.every((item) => item.status === 404);
 
     return {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers || {},
-      body: response.data ? Buffer.from(response.data).toString('utf8') : null,
+      status: response?.status || 404,
+      statusText: response?.statusText || 'Not Found',
+      headers: response?.headers || {},
+      body: response?.data ? Buffer.from(response.data).toString('utf8') : null,
       isBinary: false,
       downloadFilename: null,
       usedFallback,
       acceptanceStatusOK: null,
-      notReady: response.status === 404,
+      notReady: allNotReady,
       ticketUrls,
-      fetchedUrl: usedFallback ? ticketUrls.fallbackUrl : ticketUrls.primaryUrl,
+      fetchedUrl: null,
+      attempts: attempts.map(({ host, variant, url, status }) => ({ host, variant, url, status })),
     };
   }
 
@@ -554,25 +576,17 @@ class NbkiService {
 
   async refreshJournalTickets(documentBaseName, year) {
     const uploadedFilename = `${documentBaseName}.zip.enc`;
-    const results = {};
-
-    for (const ticketNumber of [1]) {
-      results[ticketNumber] = await this.fetchTicket(uploadedFilename, ticketNumber);
-      if (results[ticketNumber].status !== 200) {
-        break;
-      }
-    }
-
-    if (
-      results[1]?.status === 200 &&
-      results[1]?.acceptanceStatusOK
-    ) {
-      results[2] = await this.fetchTicket(uploadedFilename, 2);
-    }
+    const [result1, result2] = await Promise.all([
+      this.fetchTicket(uploadedFilename, 1),
+      this.fetchTicket(uploadedFilename, 2),
+    ]);
 
     return {
       uploadedFilename,
-      results,
+      results: {
+        1: result1,
+        2: result2,
+      },
       journal: journalService.getDocumentSnapshot(documentBaseName, year),
     };
   }

@@ -1,11 +1,24 @@
 require('dotenv').config();
 
+function parseListEnv(value, fallback) {
+  if (!value || !String(value).trim()) return fallback;
+  return String(value)
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 const config = {
   port: parseInt(process.env.PORT || '3001', 10),
   nbkiBaseUrl: process.env.NBKI_BASE_URL || 'https://reports.demo.nbki.ru',
   nbkiUploadPath: process.env.NBKI_UPLOAD_PATH || '/inout/cgi-bin/uploadvb.cgi',
   nbkiUploadPathnm: process.env.NBKI_UPLOAD_PATHNM || 'uploadGUTDF',
   nbkiOutPath: process.env.NBKI_OUT_PATH || '/inout/outGUTDF',
+  /** Базовые URL для опроса тикетов (несколько площадок параллельно) */
+  nbkiTicketBaseUrls: parseListEnv(process.env.NBKI_TICKET_BASE_URLS, [
+    'https://reports.demo.nbki.ru',
+    'https://icrs.demo.nbki.ru',
+  ]),
   useNbkiCurlCprocsp: process.env.NBKI_USE_CURL_CPROCSP !== 'false',
   nbkiCurlCprocspCommand: process.env.NBKI_CURL_CPROCSP_COMMAND || 'curl-cprocsp',
   nbkiCurlCprocspCert: process.env.NBKI_CURL_CPROCSP_CERT || '9ad25cd480e3cd54c4d8da249c355715ebbd059d',

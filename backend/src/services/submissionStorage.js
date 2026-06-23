@@ -115,7 +115,8 @@ class SubmissionStorageService {
     return state?.tickets?.[ticketNumber] ?? null;
   }
 
-  canPollTicket(ticketNumber) {
+  canPollTicket(ticketNumber, options = {}) {
+    const { manual = false } = options;
     const state = this._read();
     if (!state) {
       return { allowed: false, reason: 'Нет данных об отправке. Сначала отправьте файл.' };
@@ -126,14 +127,14 @@ class SubmissionStorageService {
       return { allowed: false, reason: 'Некорректный номер тикета' };
     }
 
-    if (ticket.downloadedAt) {
+    if (!manual && ticket.downloadedAt) {
       return {
         allowed: false,
         reason: `Тикет ${ticketNumber} уже получен.`,
       };
     }
 
-    if (ticketNumber === 2) {
+    if (!manual && ticketNumber === 2) {
       const t1 = state.tickets[1];
       if (!t1?.downloadedAt) {
         return {
@@ -152,7 +153,7 @@ class SubmissionStorageService {
     const intervalMs =
       ticketNumber === 1 ? config.ticket1PollIntervalMs : config.ticket2PollIntervalMs;
 
-    if (ticket.lastPollAt) {
+    if (!manual && ticket.lastPollAt) {
       const elapsed = Date.now() - new Date(ticket.lastPollAt).getTime();
       if (elapsed < intervalMs) {
         const retryAfterSec = Math.ceil((intervalMs - elapsed) / 1000);

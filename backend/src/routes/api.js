@@ -8,7 +8,7 @@ const fileStorage = require('../services/fileStorage');
 const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
 const journalService = require('../services/journalService');
-const { buildTicketUrls } = require('../utils/filename');
+const { buildTicketPollTargets } = require('../utils/filename');
 
 const router = express.Router();
 
@@ -144,7 +144,9 @@ router.get('/ticket/:number', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Нет последнего отправленного файла. Сначала отправьте XML.' });
     }
 
-    const pollCheck = submissionStorage.canPollTicket(ticketNumber);
+    const manual = req.query.manual === 'true' || req.query.manual === '1';
+
+    const pollCheck = submissionStorage.canPollTicket(ticketNumber, { manual });
     if (!pollCheck.allowed) {
       if (pollCheck.retryAfterSec) {
         const err = new Error(pollCheck.reason);
@@ -183,6 +185,8 @@ router.get('/ticket/:number', async (req, res, next) => {
       submission: submissionStorage.getState(),
       ticketUrls: result.ticketUrls,
       fetchedUrl: result.fetchedUrl,
+      fetchedHost: result.fetchedHost,
+      attempts: result.attempts,
     };
 
     if (result.isBinary) {
@@ -343,12 +347,48 @@ router.post('/journal/refresh', async (req, res, next) => {
   }
 });
 
+router.get('/journal/download', (req, res, next) => {
+  try {
+    const documentBaseName = String(req.query.documentBaseName || '').trim();
+    const year = req.query.year;
+
+    if (!documentBaseName || !year) {
+      return res.status(400).json({
+        success: false,
+        message: 'Укажите documentBaseName и year',
+      });
+    }
+
+    const archive = journalService.createDocumentArchive(documentBaseName, year);
+    res.json({
+      success: true,
+      documentBaseName,
+      year,
+      downloadFilename: archive.downloadFilename,
+      contentType: 'application/zip',
+      fileData: archive.buffer.toString('base64'),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/last-file', (_req, res) => {
   const filename = fileStorage.getLastUploadedFile();
   const ticketUrls = filename
     ? {
-        1: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, filename, 1),
-        2: buildTicketUrls(config.nbkiBaseUrl, config.nbkiOutPath, filename, 2),
+        1: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          filename,
+          1
+        ),
+        2: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          filename,
+          2
+        ),
       }
     : null;
 
@@ -358,7 +398,9 @@ router.get('/last-file', (_req, res) => {
     ticketCount: config.ticketCount,
     submission: submissionStorage.getState(),
     upload: submissionStorage.getUploadStatus(),
-    nbkiOutBaseUrl: `${config.nbkiBaseUrl}${config.nbkiOutPath}`,
+    nbkiOutBaseUrls: config.nbkiTicketBaseUrls.map(
+      (base) => `${base.replace(/\/$/, '')}${config.nbkiOutPath}`
+    ),
     ticketUrls,
   });
 });
@@ -377,6 +419,7 @@ router.get('/config', (_req, res) => {
     ticket2PollIntervalMs: config.ticket2PollIntervalMs,
     nbkiBaseUrl: config.nbkiBaseUrl,
     nbkiOutPath: config.nbkiOutPath,
+    nbkiTicketBaseUrls: config.nbkiTicketBaseUrls,
     uploadPollIntervalMs: 2000,
     upload: {
       url: uploadUrl,

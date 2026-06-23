@@ -20,6 +20,7 @@ import InfoIcon from '@mui/icons-material/Info';
 import AutorenewIcon from '@mui/icons-material/Autorenew';
 import StopIcon from '@mui/icons-material/Stop';
 import TimerIcon from '@mui/icons-material/Timer';
+import TouchAppIcon from '@mui/icons-material/TouchApp';
 
 function formatInterval(ms) {
   if (ms >= 60000) {
@@ -36,6 +37,33 @@ function formatCountdown(nextPollAt, nowMs) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s} сек`;
+}
+
+function TicketUrlsList({ urls, ticketNumber }) {
+  if (!urls) return null;
+
+  const targets = urls.targets || [];
+  if (targets.length === 0) {
+    return null;
+  }
+
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
+        Адреса опроса (тикет {ticketNumber}, все площадки параллельно):
+      </Typography>
+      {targets.map((target) => (
+        <Typography
+          key={target.url}
+          variant="caption"
+          component="div"
+          sx={{ wordBreak: 'break-all', mb: 0.25 }}
+        >
+          [{target.host}] {target.variant}: {target.url}
+        </Typography>
+      ))}
+    </Box>
+  );
 }
 
 function TicketStatus({ status, intervalMs }) {
@@ -57,6 +85,10 @@ function TicketStatus({ status, intervalMs }) {
         )}
       </Stack>
     );
+  }
+
+  if (status.manualMode) {
+    return <Chip icon={<TouchAppIcon />} label="Ручной опрос" size="small" color="info" />;
   }
 
   if (status.success) {
@@ -139,6 +171,7 @@ export default function TicketsSection({
   submission,
   ticketUrls: ticketUrlsFromServer,
   pollIntervals,
+  ticketBaseUrls,
   onFetchTicket,
   onStopPolling,
   onDownload,
@@ -146,7 +179,6 @@ export default function TicketsSection({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
   const ticket1 = submission?.tickets?.[1];
-  const ticket2Allowed = Boolean(ticket1?.downloadedAt && ticket1?.acceptanceStatusOK);
   const ticket1IntervalMs = pollIntervals?.ticket1Ms ?? 60000;
   const ticket2IntervalMs = pollIntervals?.ticket2Ms ?? 300000;
 
@@ -163,15 +195,17 @@ export default function TicketsSection({
         </Typography>
 
         <Alert severity="info" sx={{ mb: 2 }}>
-          После успешной отправки XML тикет 1 опрашивается автоматически каждые{' '}
-          <strong>{formatInterval(ticket1IntervalMs)}</strong>
-          . Тикет 2 — каждые <strong>{formatInterval(ticket2IntervalMs)}</strong>, только если в
-          тикете 1 есть <code>acceptanceStatusOK</code>.
+          После отправки XML тикеты <strong>1</strong> и <strong>2</strong> опрашиваются{' '}
+          <strong>параллельно</strong> на всех площадках (
+          {ticketBaseUrls?.join(', ') || 'reports + icrs'}). Интервал: тикет 1 —{' '}
+          <strong>{formatInterval(ticket1IntervalMs)}</strong>, тикет 2 —{' '}
+          <strong>{formatInterval(ticket2IntervalMs)}</strong>. Тикет 2 может прийти раньше
+          тикета 1. После остановки автоопроса — ручной запрос любого тикета.
         </Alert>
 
         {!enabled && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Сначала отправьте файл в НБКИ
+            Сначала отправьте файл в НБКИ или выберите документ в журнале
           </Typography>
         )}
 
@@ -184,11 +218,9 @@ export default function TicketsSection({
             const ticketXml = state.ticketXml || stored?.ticketXmlContent;
             const isAutoPolling = Boolean(state.autoPolling);
             const urls = state.ticketUrls || ticketUrlsFromServer?.[num];
-            const disabledReason =
-              num === 2 && !ticket2Allowed && !alreadyDownloaded
-                ? ticket1?.downloadedAt
-                  ? 'Нет acceptanceStatusOK в тикете 1'
-                  : 'Сначала получите тикет 1'
+            const autoHint =
+              num === 2 && !ticket1?.acceptanceStatusOK && !alreadyDownloaded
+                ? 'Автоопрос тикета 2 идёт независимо от тикета 1'
                 : null;
 
             return (
@@ -215,23 +247,17 @@ export default function TicketsSection({
                     variant="contained"
                     color="secondary"
                     startIcon={
-                      state.loading || state.autoPolling ? (
+                      state.loading ? (
                         <CircularProgress size={18} color="inherit" />
                       ) : (
                         <ReceiptLongIcon />
                       )
                     }
                     onClick={() => onFetchTicket(num)}
-                    disabled={
-                      !enabled ||
-                      state.loading ||
-                      state.autoPolling ||
-                      alreadyDownloaded ||
-                      Boolean(disabledReason)
-                    }
-                    title={disabledReason || (alreadyDownloaded ? 'Уже получен' : '')}
+                    disabled={!enabled || state.loading || isAutoPolling}
+                    title="Один запрос в ручном режиме (без лимита acceptanceStatusOK)"
                   >
-                    Получить тикет {num}
+                    {isAutoPolling ? `Опрос тикета ${num}…` : `Запросить тикет ${num}`}
                   </Button>
 
                   <TicketStatus status={state} intervalMs={intervalMs} />
@@ -276,32 +302,18 @@ export default function TicketsSection({
                   </Typography>
                 )}
 
-                {disabledReason && enabled && !alreadyDownloaded && !isAutoPolling && (
-                  <Typography variant="caption" color="warning.main" display="block">
-                    {disabledReason}
+                {autoHint && enabled && (
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    {autoHint}
                   </Typography>
                 )}
 
-                {urls && (
-                  <Box sx={{ mt: 1 }}>
-                    <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
-                      Адреса опроса (тикет {num}):
-                    </Typography>
-                    <Typography variant="caption" component="div" sx={{ wordBreak: 'break-all' }}>
-                      1. {urls.primaryUrl}
-                      {num === 1 && (
-                        <>
-                          <br />
-                          2. {urls.fallbackUrl} (если отклонён без шифрования)
-                        </>
-                      )}
-                    </Typography>
-                    {state.fetchedUrl && (
-                      <Typography variant="caption" color="success.main" display="block" sx={{ mt: 0.5 }}>
-                        Получено по: {state.fetchedUrl}
-                      </Typography>
-                    )}
-                  </Box>
+                <TicketUrlsList urls={urls} ticketNumber={num} />
+
+                {state.fetchedUrl && (
+                  <Typography variant="caption" color="success.main" display="block" sx={{ mt: 0.5 }}>
+                    Получено по: {state.fetchedUrl}
+                  </Typography>
                 )}
 
                 <PollProgressBar

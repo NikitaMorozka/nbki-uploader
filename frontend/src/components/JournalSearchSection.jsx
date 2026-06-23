@@ -19,7 +19,9 @@ import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOffIcon from '@mui/icons-material/FolderOff';
-import { searchJournal, refreshJournalTickets, parseApiError } from '../api/client';
+import DownloadIcon from '@mui/icons-material/Download';
+import { searchJournal, refreshJournalTickets, downloadJournalFolder, parseApiError } from '../api/client';
+import { downloadBase64File } from '../utils/download';
 
 function TicketXmlBlock({ ticketNumber, ticket }) {
   if (!ticket?.exists) {
@@ -68,6 +70,7 @@ export default function JournalSearchSection({ onDocumentActivated }) {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState(null);
   const [results, setResults] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -117,6 +120,28 @@ export default function JournalSearchSection({ onDocumentActivated }) {
       setError(parseApiError(err));
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleDownloadFolder = async (doc) => {
+    if (!doc?.exists) return;
+
+    setDownloading(true);
+    setError(null);
+
+    try {
+      const data = await downloadJournalFolder(doc.documentBaseName, doc.year);
+      if (data.success && data.fileData) {
+        downloadBase64File(
+          data.fileData,
+          data.downloadFilename || `${doc.documentBaseName}.zip`,
+          data.contentType || 'application/zip'
+        );
+      }
+    } catch (err) {
+      setError(parseApiError(err));
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -211,26 +236,43 @@ export default function JournalSearchSection({ onDocumentActivated }) {
                 variant="outlined"
               />
               {selected.exists && (
-                <Button
-                  variant="outlined"
-                  color="secondary"
-                  size="small"
-                  startIcon={
-                    refreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />
-                  }
-                  onClick={() => handleRefresh(selected)}
-                  disabled={refreshing}
-                >
-                  Обновить тикеты с НБКИ
-                </Button>
+                <>
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    size="small"
+                    startIcon={
+                      downloading ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />
+                    }
+                    onClick={() => handleDownloadFolder(selected)}
+                    disabled={downloading}
+                  >
+                    Скачать папку (ZIP)
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="secondary"
+                    size="small"
+                    startIcon={
+                      refreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />
+                    }
+                    onClick={() => handleRefresh(selected)}
+                    disabled={refreshing}
+                  >
+                    Обновить тикеты с НБКИ
+                  </Button>
+                </>
               )}
             </Stack>
 
-            {selected.ticketUrls?.[1] && (
+            {selected.ticketUrls?.[1]?.targets && (
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
-                Опрос тикета 1: {selected.ticketUrls[1].primaryUrl}
-                <br />
-                Fallback: {selected.ticketUrls[1].fallbackUrl}
+                Адреса опроса (все площадки):
+                {selected.ticketUrls[1].targets.slice(0, 4).map((t) => (
+                  <span key={t.url}>
+                    <br />[{t.host}] {t.url}
+                  </span>
+                ))}
               </Typography>
             )}
 
