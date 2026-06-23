@@ -219,7 +219,7 @@ export default function JournalSearchSection({ onDocumentActivated }) {
 
         {selected && (
           <Box sx={{ mt: 1 }}>
-            <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" sx={{ mb: 1 }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="flex-start" sx={{ mb: 1 }}>
               <Chip
                 icon={selected.exists ? <FolderIcon /> : <FolderOffIcon />}
                 label={
@@ -264,17 +264,6 @@ export default function JournalSearchSection({ onDocumentActivated }) {
                 </>
               )}
             </Stack>
-
-            {selected.ticketUrls?.[1]?.targets && (
-              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
-                Адреса опроса (все площадки):
-                {selected.ticketUrls[1].targets.slice(0, 4).map((t) => (
-                  <span key={t.url}>
-                    <br />[{t.host}] {t.url}
-                  </span>
-                ))}
-              </Typography>
-            )}
 
             <TicketXmlBlock ticketNumber={1} ticket={selected.tickets?.[1]} />
             <TicketXmlBlock ticketNumber={2} ticket={selected.tickets?.[2]} />

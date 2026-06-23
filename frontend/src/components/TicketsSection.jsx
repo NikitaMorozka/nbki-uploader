@@ -39,33 +39,6 @@ function formatCountdown(nextPollAt, nowMs) {
   return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s} сек`;
 }
 
-function TicketUrlsList({ urls, ticketNumber }) {
-  if (!urls) return null;
-
-  const targets = urls.targets || [];
-  if (targets.length === 0) {
-    return null;
-  }
-
-  return (
-    <Box sx={{ mt: 1 }}>
-      <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
-        Адреса опроса (тикет {ticketNumber}, все площадки параллельно):
-      </Typography>
-      {targets.map((target) => (
-        <Typography
-          key={target.url}
-          variant="caption"
-          component="div"
-          sx={{ wordBreak: 'break-all', mb: 0.25 }}
-        >
-          [{target.host}] {target.variant}: {target.url}
-        </Typography>
-      ))}
-    </Box>
-  );
-}
-
 function TicketStatus({ status, intervalMs }) {
   if (!status) return null;
 
@@ -217,11 +190,6 @@ export default function TicketsSection({
             const intervalMs = num === 1 ? ticket1IntervalMs : ticket2IntervalMs;
             const ticketXml = state.ticketXml || stored?.ticketXmlContent;
             const isAutoPolling = Boolean(state.autoPolling);
-            const urls = state.ticketUrls || ticketUrlsFromServer?.[num];
-            const autoHint =
-              num === 2 && !ticket1?.acceptanceStatusOK && !alreadyDownloaded
-                ? 'Автоопрос тикета 2 идёт независимо от тикета 1'
-                : null;
 
             return (
               <Box
@@ -301,14 +269,6 @@ export default function TicketsSection({
                       (isAutoPolling ? `Автоопрос каждые ${formatInterval(intervalMs)}` : '')}
                   </Typography>
                 )}
-
-                {autoHint && enabled && (
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {autoHint}
-                  </Typography>
-                )}
-
-                <TicketUrlsList urls={urls} ticketNumber={num} />
 
                 {state.fetchedUrl && (
                   <Typography variant="caption" color="success.main" display="block" sx={{ mt: 0.5 }}>

@@ -134,21 +134,8 @@ class SubmissionStorageService {
       };
     }
 
-    if (!manual && ticketNumber === 2) {
-      const t1 = state.tickets[1];
-      if (!t1?.downloadedAt) {
-        return {
-          allowed: false,
-          reason: 'Сначала получите тикет 1.',
-        };
-      }
-      if (!t1?.acceptanceStatusOK) {
-        return {
-          allowed: false,
-          reason: 'Тикет 2 доступен только при acceptanceStatusOK в тикете 1.',
-        };
-      }
-    }
+    // Tickets 1 and 2 can be polled in parallel during auto-polling
+    // No restrictions on ticket 2 for auto-polling
 
     const intervalMs =
       ticketNumber === 1 ? config.ticket1PollIntervalMs : config.ticket2PollIntervalMs;
