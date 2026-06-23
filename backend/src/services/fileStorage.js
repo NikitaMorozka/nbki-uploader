@@ -22,17 +22,29 @@ class FileStorageService {
   }
 
   /** Сохраняет имя последнего отправленного файла */
-  saveLastUploadedFile(filename) {
-    fs.writeFileSync(this.lastFilePath, filename, 'utf8');
-    logger.info('Сохранено имя последнего файла', { filename });
+  saveLastUploadedFile(filename, dataDir = null, fileName = null) {
+    const dir = dataDir || this.dataDir;
+    const file = fileName || config.lastUploadedFileName;
+    const filePath = path.join(dir, file);
+    
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    
+    fs.writeFileSync(filePath, filename, 'utf8');
+    logger.info('Сохранено имя последнего файла', { filename, dataDir: dir, fileName: file });
   }
 
   /** Возвращает имя последнего отправленного файла или null */
-  getLastUploadedFile() {
-    if (!fs.existsSync(this.lastFilePath)) {
+  getLastUploadedFile(dataDir = null, fileName = null) {
+    const dir = dataDir || this.dataDir;
+    const file = fileName || config.lastUploadedFileName;
+    const filePath = path.join(dir, file);
+    
+    if (!fs.existsSync(filePath)) {
       return null;
     }
-    const content = fs.readFileSync(this.lastFilePath, 'utf8').trim();
+    const content = fs.readFileSync(filePath, 'utf8').trim();
     return content || null;
   }
 }

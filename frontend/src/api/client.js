@@ -142,4 +142,85 @@ export async function downloadJournalFolder(documentBaseName, year) {
   return data;
 }
 
+// ===== NBKI Page API =====
+
+export async function uploadFileNbki(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const { data } = await api.post('/nbki/upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
+  });
+
+  if (!data.accepted) {
+    return data;
+  }
+
+  const pollIntervalMs = 2000;
+  const deadline = Date.now() + 600000;
+
+  while (Date.now() < deadline) {
+    const status = await getNbkiUploadStatus();
+    const phase = status.phase;
+
+    if (phase === 'completed') {
+      return {
+        success: status.uploadSuccess,
+        accepted: true,
+        phase: 'completed',
+        status: status.uploadSuccess ? 200 : 0,
+        statusText: status.uploadSuccess ? 'OK' : 'Error',
+        message: status.message || (status.uploadSuccess ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке'),
+        body: status.uploadResponse ?? null,
+        filename: status.outputFilename,
+        documentBaseName: status.documentBaseName,
+      };
+    }
+
+    if (phase === 'failed') {
+      return {
+        success: false,
+        accepted: true,
+        phase: 'failed',
+        status: 0,
+        statusText: 'Error',
+        message: status.error || status.message || 'Ошибка подготовки или отправки',
+        body: status.error,
+        filename: null,
+        documentBaseName: status.documentBaseName,
+      };
+    }
+
+    await sleep(pollIntervalMs);
+  }
+
+  throw parseApiError({
+    code: 'UPLOAD_TIMEOUT',
+    message: 'Превышено время ожидания завершения отправки (10 мин)',
+  });
+}
+
+export async function getNbkiUploadStatus() {
+  const { data } = await api.get('/nbki/upload/status');
+  return data;
+}
+
+export async function fetchTicketNbki(ticketNumber, { manual = false } = {}) {
+  const { data } = await api.get(`/nbki/ticket/${ticketNumber}`, {
+    params: manual ? { manual: 'true' } : {},
+  });
+  return data;
+}
+
+export async function getLastFileNbki() {
+  const { data } = await api.get('/nbki/last-file');
+  return data;
+}
+
+export async function getConfigNbki() {
+  const { data } = await api.get('/nbki/config');
+  return data;
+}
+
 export default api;

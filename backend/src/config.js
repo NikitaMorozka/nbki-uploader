@@ -41,6 +41,9 @@ const config = {
   encryptCert: process.env.ENCRYPT_CERT || '03BB49C30008B367834EC1D8E76537053E',
   tspUrl: process.env.TSP_URL || 'http://qs.cryptopro.ru/tsp/tsp.srf',
   zipCommand: process.env.ZIP_COMMAND || 'zip',
+  zstdCommand: process.env.ZSTD_COMMAND || 'zstd',
+  nbkiDataDir: process.env.NBKI_DATA_DIR || './data-nbki',
+  nbkiLastUploadedFileName: process.env.NBKI_LAST_UPLOADED_FILE || 'nbki-last-uploaded-file.txt',
 };
 
 module.exports = config;

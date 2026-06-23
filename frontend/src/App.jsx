@@ -425,28 +425,7 @@ export default function App() {
             />
           </Box>
         ) : (
-          <NbkiPage
-            selectedFile={selectedFile}
-            onFileSelect={handleFileSelect}
-            onUpload={handleUpload}
-            isUploading={uploadMutation.isPending}
-            lastUploadedFile={lastUploadedFile}
-            uploadSuccess={uploadSuccess}
-            ticketCount={ticketCount}
-            enabled={ticketsEnabled}
-            ticketStates={ticketStates}
-            submission={lastFileData?.submission}
-            ticketUrls={lastFileData?.ticketUrls}
-            pollIntervals={{
-              ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-              ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-            }}
-            onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-            onStopPolling={handleStopPolling}
-            onDownload={handleDownload}
-            ticketBaseUrls={config?.nbkiTicketBaseUrls}
-            config={config}
-          />
+          <NbkiPage />
         )}
       </Container>
 

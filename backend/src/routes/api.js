@@ -22,6 +22,17 @@ const upload = multer({
   limits: { fileSize: config.maxFileSizeMb * 1024 * 1024 },
 });
 
+// Отдельное хранилище для страницы НБКИ
+const nbkiUploadDir = path.join(config.nbkiDataDir, 'uploads');
+if (!fs.existsSync(nbkiUploadDir)) {
+  fs.mkdirSync(nbkiUploadDir, { recursive: true });
+}
+
+const uploadNbki = multer({
+  dest: nbkiUploadDir,
+  limits: { fileSize: config.maxFileSizeMb * 1024 * 1024 },
+});
+
 let uploadJobRunning = false;
 
 async function runUploadJob(xmlPath, originalName, documentBaseName) {
@@ -411,6 +422,193 @@ router.get('/config', (_req, res) => {
   const exampleEncPath = lastFile
     ? path.join(config.dataDir, 'uploads', lastFile)
     : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.enc');
+
+  res.json({
+    success: true,
+    ticketCount: config.ticketCount,
+    ticket1PollIntervalMs: config.ticket1PollIntervalMs,
+    ticket2PollIntervalMs: config.ticket2PollIntervalMs,
+    nbkiBaseUrl: config.nbkiBaseUrl,
+    nbkiOutPath: config.nbkiOutPath,
+    nbkiTicketBaseUrls: config.nbkiTicketBaseUrls,
+    uploadPollIntervalMs: 2000,
+    upload: {
+      url: uploadUrl,
+      pathnm: config.nbkiUploadPathnm,
+      useCurlCprocsp: config.useNbkiCurlCprocsp,
+      curlCommand: config.nbkiCurlCprocspCommand,
+      cert: config.nbkiCurlCprocspCert || null,
+      exampleCommand: nbkiService.formatUploadCommand(exampleEncPath),
+      lastUploadedFile: lastFile,
+    },
+  });
+});
+
+// ===== NBKI Page - Отдельное хранилище и независимая логика =====
+
+let nbkiUploadJobRunning = false;
+const nbkiSubmissionState = {
+  phase: null,
+  message: null,
+  uploadSuccess: false,
+  uploadResponse: null,
+  outputFilename: null,
+  documentBaseName: null,
+  error: null,
+};
+
+async function runNbkiUploadJob(xmlPath, originalName, documentBaseName) {
+  nbkiUploadJobRunning = true;
+
+  try {
+    nbkiSubmissionState.phase = 'processing';
+    nbkiSubmissionState.message = 'Подпись, упаковка и шифрование XML…';
+    nbkiSubmissionState.error = null;
+
+    const result = await nbkiService.uploadFile(xmlPath, originalName);
+
+    if (result.outputFilename) {
+      fileStorage.saveLastUploadedFile(result.outputFilename, config.nbkiDataDir, config.nbkiLastUploadedFileName);
+    }
+
+    nbkiSubmissionState.phase = 'completed';
+    nbkiSubmissionState.message = result.success ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке в НБКИ';
+    nbkiSubmissionState.uploadSuccess = result.success;
+    nbkiSubmissionState.uploadResponse = result.body;
+    nbkiSubmissionState.outputFilename = result.outputFilename || null;
+    nbkiSubmissionState.error = result.success ? null : (result.body || result.statusText);
+
+    logger.info('NBKI: Фоновая отправка завершена', {
+      documentBaseName,
+      success: result.success,
+      outputFilename: result.outputFilename,
+    });
+  } catch (err) {
+    logger.error('NBKI: Фоновая отправка: ошибка', { error: err.message });
+    nbkiSubmissionState.phase = 'failed';
+    nbkiSubmissionState.message = 'Ошибка подготовки или отправки';
+    nbkiSubmissionState.uploadSuccess = false;
+    nbkiSubmissionState.error = err.message;
+  } finally {
+    nbkiUploadJobRunning = false;
+    try {
+      if (fs.existsSync(xmlPath)) {
+        fs.unlinkSync(xmlPath);
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+router.post('/nbki/upload', uploadNbki.single('file'), async (req, res, next) => {
+  try {
+    if (nbkiUploadJobRunning) {
+      return res.status(409).json({
+        success: false,
+        accepted: false,
+        message: 'Уже выполняется отправка',
+      });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        accepted: false,
+        message: 'Файл не загружен',
+      });
+    }
+
+    const originalName = req.file.originalname;
+    const xmlPath = req.file.path;
+    const documentBaseName = path.basename(originalName, path.extname(originalName));
+
+    nbkiSubmissionState.phase = 'queued';
+    nbkiSubmissionState.message = 'В очереди…';
+    nbkiSubmissionState.documentBaseName = documentBaseName;
+    nbkiSubmissionState.outputFilename = null;
+    nbkiSubmissionState.error = null;
+
+    res.json({
+      success: true,
+      accepted: true,
+      message: 'Файл принят, выполняется подпись и отправка в фоне…',
+    });
+
+    runNbkiUploadJob(xmlPath, originalName, documentBaseName);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/nbki/upload/status', (_req, res) => {
+  res.json({
+    phase: nbkiSubmissionState.phase,
+    message: nbkiSubmissionState.message,
+    uploadSuccess: nbkiSubmissionState.uploadSuccess,
+    uploadResponse: nbkiSubmissionState.uploadResponse,
+    outputFilename: nbkiSubmissionState.outputFilename,
+    documentBaseName: nbkiSubmissionState.documentBaseName,
+    error: nbkiSubmissionState.error,
+  });
+});
+
+router.get('/nbki/last-file', (_req, res) => {
+  const filename = fileStorage.getLastUploadedFile(config.nbkiDataDir, config.nbkiLastUploadedFileName);
+  const ticketUrls = filename
+    ? {
+        1: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          filename,
+          1
+        ),
+        2: buildTicketPollTargets(
+          config.nbkiTicketBaseUrls,
+          config.nbkiOutPath,
+          filename,
+          2
+        ),
+      }
+    : null;
+
+  res.json({
+    success: true,
+    filename,
+    ticketCount: config.ticketCount,
+    upload: nbkiSubmissionState,
+    nbkiOutBaseUrls: config.nbkiTicketBaseUrls.map(
+      (base) => `${base.replace(/\/$/, '')}${config.nbkiOutPath}`
+    ),
+    ticketUrls,
+  });
+});
+
+router.get('/nbki/ticket/:n', async (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.n, 10);
+    const manual = req.query.manual === 'true';
+
+    const ticketTargets = buildTicketPollTargets(
+      config.nbkiTicketBaseUrls,
+      config.nbkiOutPath,
+      nbkiSubmissionState.outputFilename || 'unknown',
+      ticketNumber
+    );
+
+    const result = await nbkiService.fetchTicket(ticketNumber, ticketTargets, { manual });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/nbki/config', (_req, res) => {
+  const lastFile = fileStorage.getLastUploadedFile(config.nbkiDataDir, config.nbkiLastUploadedFileName);
+  const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
+  const exampleEncPath = lastFile
+    ? path.join(config.nbkiDataDir, 'uploads', lastFile)
+    : path.join(config.nbkiDataDir, 'uploads', 'DOCUMENT.zip.enc');
 
   res.json({
     success: true,

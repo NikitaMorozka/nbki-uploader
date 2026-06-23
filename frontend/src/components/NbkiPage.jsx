@@ -1,134 +1,332 @@
+import { useState, useCallback, useRef } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Box, Container } from '@mui/material';
 import UploadSection from './UploadSection';
 import TicketsSection from './TicketsSection';
-import { Card, CardContent, Typography, Box, Divider, Stack, Chip } from '@mui/material';
+import ErrorAlert from './ErrorAlert';
+import {
+  uploadFileNbki,
+  fetchTicketNbki,
+  getLastFileNbki,
+  getConfigNbki,
+  parseApiError,
+} from '../api/client';
+import { downloadBase64File } from '../utils/download';
 
-export default function NbkiPage({
-  selectedFile,
-  onFileSelect,
-  onUpload,
-  isUploading,
-  lastUploadedFile,
-  uploadSuccess,
-  ticketCount,
-  enabled,
-  ticketStates,
-  submission,
-  ticketUrls,
-  pollIntervals,
-  onFetchTicket,
-  onStopPolling,
-  onDownload,
-  ticketBaseUrls,
-  config,
-}) {
+/** Пауза с возможностью прервать автоопрос */
+function sleepUntilAbort(ms, ticketNumber, abortRef) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      if (abortRef.current[ticketNumber]) {
+        resolve('aborted');
+        return;
+      }
+      const elapsed = Date.now() - started;
+      if (elapsed >= ms) {
+        resolve('done');
+        return;
+      }
+      setTimeout(tick, Math.min(500, ms - elapsed));
+    };
+    tick();
+  });
+}
+
+function formatInterval(ms) {
+  if (ms >= 60000) {
+    const min = ms / 60000;
+    return Number.isInteger(min) ? `${min} мин` : `${min} мин`;
+  }
+  return `${ms / 1000} сек`;
+}
+
+export default function NbkiPage() {
+  const queryClient = useQueryClient();
+  const pollAbortRef = useRef({});
+
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [uploadPhase, setUploadPhase] = useState(null);
+  const [ticketStates, setTicketStates] = useState({});
+  const [globalError, setGlobalError] = useState(null);
+
+  const { data: config } = useQuery({ queryKey: ['config-nbki'], queryFn: getConfigNbki, refetchInterval: 30000 });
+  const { data: lastFileData } = useQuery({ queryKey: ['last-file-nbki'], queryFn: getLastFileNbki, refetchInterval: 5000 });
+
+  const lastUploadedFile = lastFileData?.filename ?? null;
+  const ticketCount = config?.ticketCount ?? 2;
+  const ticketsEnabled = Boolean(lastUploadedFile);
+
+  const handleFileSelect = (file) => {
+    const name = file.name.toLowerCase();
+    if (!name.endsWith('.xml')) {
+      return;
+    }
+    setSelectedFile(file);
+    setGlobalError(null);
+  };
+
+  const updateTicketPollState = useCallback((ticketNumber, patch) => {
+    setTicketStates((prev) => ({
+      ...prev,
+      [ticketNumber]: { ...prev[ticketNumber], ...patch },
+    }));
+  }, []);
+
+  const pollTicketUntilReady = useCallback(
+    async (ticketNumber, { manual = false } = {}) => {
+      const intervalMs =
+        ticketNumber === 1
+          ? config?.ticket1PollIntervalMs ?? 60000
+          : config?.ticket2PollIntervalMs ?? 300000;
+
+      pollAbortRef.current[ticketNumber] = false;
+      let attempt = 0;
+
+      updateTicketPollState(ticketNumber, {
+        loading: true,
+        autoPolling: !manual,
+        manualMode: manual,
+        pollAttempt: 0,
+        pollIntervalMs: intervalMs,
+        statusMessage: manual ? 'Ручной опрос…' : 'Запуск автоопроса…',
+        nextPollAt: null,
+        stopped: false,
+      });
+
+      while (!pollAbortRef.current[ticketNumber]) {
+        attempt += 1;
+        updateTicketPollState(ticketNumber, {
+          pollAttempt: attempt,
+          statusMessage: `Попытка ${attempt}: запрос тикета ${ticketNumber}…`,
+          nextPollAt: null,
+        });
+
+        try {
+          const data = await fetchTicketNbki(ticketNumber, { manual });
+
+          if (data.success) {
+            return data;
+          }
+
+          if (data.notReady) {
+            const nextPollAt = Date.now() + intervalMs;
+            updateTicketPollState(ticketNumber, {
+              autoPolling: !manual,
+              manualMode: manual,
+              notReady: true,
+              ticketUrls: data.ticketUrls,
+              statusMessage: manual
+                ? `Тикет ${ticketNumber} не готов (404). Нажмите снова или дождитесь автоопроса`
+                : `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
+              nextPollAt: manual ? null : nextPollAt,
+            });
+            queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+
+            if (manual) break;
+
+            const sleepResult = await sleepUntilAbort(intervalMs, ticketNumber, pollAbortRef);
+            if (sleepResult === 'aborted') break;
+            continue;
+          }
+
+          throw {
+            status: data.status,
+            statusText: data.statusText,
+            message: data.message,
+            body: data.body,
+          };
+        } catch (error) {
+          const err = parseApiError(error);
+          if (err.code === 'POLL_RATE_LIMIT') {
+            const waitMs = (err.retryAfterSec ?? Math.ceil(intervalMs / 1000)) * 1000;
+            const nextPollAt = Date.now() + waitMs;
+            updateTicketPollState(ticketNumber, {
+              autoPolling: !manual,
+              manualMode: manual,
+              rateLimited: true,
+              retryAfterSec: err.retryAfterSec,
+              statusMessage: `Слишком частый опрос. Повтор через ${err.retryAfterSec ?? Math.ceil(waitMs / 1000)} сек`,
+              nextPollAt: manual ? null : nextPollAt,
+            });
+            queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+
+            if (manual) break;
+
+            const sleepResult = await sleepUntilAbort(waitMs, ticketNumber, pollAbortRef);
+            if (sleepResult === 'aborted') break;
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      return null;
+    },
+    [config, queryClient, updateTicketPollState]
+  );
+
+  const handleStopPolling = useCallback(
+    (ticketNumber) => {
+      pollAbortRef.current[ticketNumber] = true;
+      updateTicketPollState(ticketNumber, {
+        loading: false,
+        autoPolling: false,
+        stopped: true,
+        statusMessage: 'Автоопрос остановлен',
+        nextPollAt: null,
+      });
+    },
+    [updateTicketPollState]
+  );
+
+  const handleFetchTicket = useCallback(
+    async (ticketNumber, { manual = false } = {}) => {
+      setGlobalError(null);
+
+      try {
+        const data = await pollTicketUntilReady(ticketNumber, { manual });
+        if (!data) {
+          setTicketStates((prev) => ({
+            ...prev,
+            [ticketNumber]: {
+              ...prev[ticketNumber],
+              loading: false,
+              autoPolling: false,
+            },
+          }));
+          return;
+        }
+
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: {
+            loading: false,
+            autoPolling: false,
+            manualMode: false,
+            success: true,
+            fileData: data.fileData,
+            downloadFilename: data.downloadFilename,
+            contentType: data.contentType || 'application/zip',
+            acceptanceStatusOK: data.acceptanceStatusOK,
+            usedFallback: data.usedFallback,
+            fetchedUrl: data.fetchedUrl,
+            fetchedHost: data.fetchedHost,
+            ticketUrls: data.ticketUrls,
+            ticketXml: data.ticketXml,
+            statusMessage: `Тикет ${ticketNumber} получен${data.fetchedUrl ? ` (${data.fetchedUrl})` : ''}`,
+            nextPollAt: null,
+          },
+        }));
+        queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+      } catch (error) {
+        const err = parseApiError(error);
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: {
+            loading: false,
+            autoPolling: false,
+            manualMode: false,
+            error: err,
+            statusMessage: err.message,
+            nextPollAt: null,
+          },
+        }));
+        setGlobalError(err);
+      }
+    },
+    [pollTicketUntilReady, queryClient]
+  );
+
+  const startAutoPolling = useCallback(() => {
+    handleFetchTicket(1, { manual: false });
+    if (ticketCount >= 2) {
+      handleFetchTicket(2, { manual: false });
+    }
+  }, [handleFetchTicket, ticketCount]);
+
+  const uploadMutation = useMutation({
+    mutationFn: uploadFileNbki,
+    onMutate: () => {
+      setUploadPhase('queued');
+      setTicketStates({});
+    },
+    onSuccess: (data) => {
+      setUploadPhase(data.phase || (data.success ? 'completed' : 'failed'));
+      setUploadSuccess(data.success);
+      queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+
+      if (data.success) {
+        setGlobalError(null);
+        if (data.filename) {
+          startAutoPolling();
+        }
+      } else {
+        const err = {
+          status: data.status,
+          statusText: data.statusText,
+          message: data.message,
+          body: data.body,
+        };
+        setGlobalError(err);
+      }
+    },
+    onError: (error) => {
+      setUploadPhase('failed');
+      const err = parseApiError(error);
+      setGlobalError(err);
+    },
+  });
+
+  const handleUpload = () => {
+    if (!selectedFile) return;
+    uploadMutation.mutate(selectedFile);
+  };
+
+  const handleDownload = async (ticketNumber) => {
+    const state = ticketStates[ticketNumber];
+    if (state?.fileData) {
+      downloadBase64File(
+        state.fileData,
+        state.downloadFilename || `ticket${ticketNumber}.zip`,
+        state.contentType || 'application/zip'
+      );
+      return;
+    }
+  };
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <Card>
-        <CardContent>
-          <Typography variant="h6" gutterBottom>
-            Спецификация интеграции НБКИ
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            На этой странице собраны требования НБКИ для отправки файлов, подписи и получения тикетов.
-          </Typography>
+    <Box sx={{ minHeight: '100vh', backgroundColor: '#f5f6f7' }}>
+      <Container maxWidth="md" sx={{ pb: 4, pt: 3 }}>
+        <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-          <Stack spacing={2}>
-            <Box>
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                Подпись файла
-              </Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                Формат отправляемой подписи: <strong>.SIG</strong>
-                {'\n'}Кодировка подписи: <strong>DER</strong>
-                {'\n'}Стандарт подписи: <strong>CAdES-Т</strong> (с timestamp)
-                {'\n'}Служба штампов времени (TSP): <strong>{config?.tspUrl || 'http://qs.cryptopro.ru/tsp/tsp.srf'}</strong>
-              </Typography>
-            </Box>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <UploadSection
+            selectedFile={selectedFile}
+            onFileSelect={handleFileSelect}
+            onUpload={handleUpload}
+            isUploading={uploadMutation.isPending}
+            lastUploadedFile={lastUploadedFile}
+            uploadSuccess={uploadSuccess}
+          />
 
-            <Divider />
-
-            <Box>
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                Отправка файла в НБКИ
-              </Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                Выполняется POST или PUT на адрес:
-                {'\n'}https://reports.test-alfa.nbki.ru/af/v1/file/{'{имя направляемого файла}'}
-                {'\n'}
-                Обязательные заголовки:
-                {'\n'}- Content-Type: application/octet-stream
-                {'\n'}- Content-Length: размер передаваемого файла в байтах
-                {'\n'}- X-Mrpa: опционально, если используется машиночитаемая доверенность (МЧД)
-              </Typography>
-            </Box>
-
-            <Divider />
-
-            <Box>
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                Ответы сервера
-              </Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                200 — файл принят, возвращается подписанный архив .zst или XML-извещение.
-                {'\n'}4xx / 5xx — ошибка, тело ответа содержит JSON с описанием и request-uuid.
-              </Typography>
-            </Box>
-
-            <Box>
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                Получение извещений
-              </Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                Извещение о получении/отклонении доступно по ссылке:
-                {'\n'}https://reports.test-alfa.nbki.ru/af/v1/file/[имя_исходного_файла]_TICKET1.ZST.[расширение]
-                {'\n'}Ответное извещение о принятии/частичном принятии/непринятии —
-                {'\n'}https://reports.test-alfa.nbki.ru/af/v1/file/[имя_исходного_файла]_TICKET2.ZST.[расширение]
-                {'\n'}
-                Нельзя опрашивать чаще 1 раза в минуту. Если тикет ещё не готов, сервер может возвращать 404.
-              </Typography>
-            </Box>
-
-            <Divider />
-
-            <Box>
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                Сертификаты и ключи
-              </Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                Сертификаты не хранятся в репозитории. Укажите thumbprint и пути в .env:
-                {'\n'}- NBKI_CURL_CPROCSP_CERT — thumbprint клиентского сертификата для двухсторонней аутентификации
-                {'\n'}- SIGN_CERT — thumbprint сертификата для подписи файла
-                {'\n'}- ENCRYPT_CERT — thumbprint сертификата для шифрования ZIP
-                {'\n'}- DECRYPT_THUMBPRINT — thumbprint для расшифровки ответных тикетов
-                {'\n'}
-                Адреса и параметры берутся из основной страницы и конфигурации проекта.
-              </Typography>
-            </Box>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <UploadSection
-        selectedFile={selectedFile}
-        onFileSelect={onFileSelect}
-        onUpload={onUpload}
-        isUploading={isUploading}
-        lastUploadedFile={lastUploadedFile}
-        uploadSuccess={uploadSuccess}
-      />
-
-      <TicketsSection
-        ticketCount={ticketCount}
-        enabled={enabled}
-        ticketStates={ticketStates}
-        submission={submission}
-        ticketUrls={ticketUrls}
-        pollIntervals={pollIntervals}
-        onFetchTicket={onFetchTicket}
-        onStopPolling={onStopPolling}
-        onDownload={onDownload}
-        ticketBaseUrls={ticketBaseUrls}
-      />
+          <TicketsSection
+            ticketCount={ticketCount}
+            enabled={ticketsEnabled}
+            ticketStates={ticketStates}
+            submission={lastFileData?.upload}
+            ticketUrls={lastFileData?.ticketUrls}
+            pollIntervals={{
+              ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+              ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+            }}
+            onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+            onStopPolling={handleStopPolling}
+            onDownload={handleDownload}
+            ticketBaseUrls={config?.nbkiTicketBaseUrls}
+          />
+        </Box>
+      </Container>
     </Box>
   );
 }
