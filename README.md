@@ -92,19 +92,31 @@ curl-cprocsp --insecure --cert "THUMBPRINT" \
   -X POST https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi
 ```
 
-### 3. Сертификаты
+### 3. Сертификаты и криптография
+
+Сертификаты и ключи не хранятся в репозитории. Для работы проекта используйте локально установленные сертификаты и thumbprint-ы из вашей среды.
 
 **Файл:** `.env`
 
 | Переменная | Назначение |
 |------------|------------|
-| `NBKI_CURL_CPROCSP_CERT` | Thumbprint клиентского сертификата для curl-cprocsp |
-| `NBKI_CURL_CPROCSP_INSECURE` | `--insecure` для TLS |
-| `SIGN_CERT` | Thumbprint для подписи XML (CryptoArm) |
-| `ENCRYPT_CERT` | Thumbprint для шифрования ZIP |
-| `DECRYPT_THUMBPRINT` | Расшифровка тикетов (cryptcp) |
-| `CRYPTOARM_BIN` | Путь к cryptoarm |
-| `CRYPTCP_BIN` | Путь к cryptcp |
+| `NBKI_CURL_CPROCSP_CERT` | Thumbprint клиентского сертификата для двухсторонней аутентификации (TLS) |
+| `NBKI_CURL_CPROCSP_KEY_PATH` | Путь к закрытому ключу, если требуется явный файл ключа |
+| `NBKI_CURL_CPROCSP_CA_PATH` | Путь к CA/сертификату доверия, если нужно |
+| `NBKI_CURL_CPROCSP_INSECURE` | `true` для пропуска проверки TLS, `false` по умолчанию |
+| `SIGN_CERT` | Thumbprint сертификата, используемого для подписи файла (.SIG, DER, CAdES-T) |
+| `ENCRYPT_CERT` | Thumbprint сертификата для шифрования ZIP перед отправкой |
+| `DECRYPT_THUMBPRINT` | Thumbprint для расшифровки полученных тикетов с помощью `cryptcp` |
+| `CRYPTOARM_BIN` | Путь до приложения CryptoArm |
+| `CRYPTCP_BIN` | Путь до `cryptcp` для расшифровки ответных тикетов |
+| `TSP_URL` | URL службы штампа времени (TSP) |
+
+**Где искать сертификаты**
+
+- Thumbprint берут из хранилища сертификатов операционной системы или из ПО CryptoArm.
+- В Windows это обычно `certmgr.msc` / `CryptoPro CSP`.
+- В Linux сертификат может храниться в файловых контейнерах PKCS#12 или PEM/DER.
+- В тестовой среде NBKI используйте сертификат, зарегистрированный в НБКИ, или тестовый сертификат, предоставленный НБКИ.
 
 **Код:** `backend/src/config.js`, `backend/src/services/nbkiService.js`
 
@@ -128,11 +140,14 @@ TICKET2_POLL_INTERVAL_MS=300000   # 5 минут — тикет 2
 | Файл | Что менять |
 |------|------------|
 | `frontend/src/theme.js` | Цвета, шрифты, скругления |
-| `frontend/src/App.jsx` | Общая логика, автоопрос |
-| `frontend/src/components/UploadSection.jsx` | Блок отправки |
-| `frontend/src/components/TicketsSection.jsx` | Тикеты, адреса, стоп |
-| `frontend/src/components/JournalSearchSection.jsx` | Поиск, скачивание ZIP |
+| `frontend/src/App.jsx` | Главная логика, автопрос и страница NBKI |
+| `frontend/src/components/UploadSection.jsx` | Блок отправки файла |
+| `frontend/src/components/TicketsSection.jsx` | Управление тикетами, опрос и загрузка |
+| `frontend/src/components/JournalSearchSection.jsx` | Поиск по журналу, обновление и скачивание |
+| `frontend/src/components/NbkiPage.jsx` | Вторая страница с инструкциями НБКИ и деталями подписи |
 | `frontend/vite.config.js` | Прокси `/api` → backend |
+
+На странице NBKI собраны требования к подписи, URL-ам, заголовкам и получению тикетов. Это помогает разработчикам видеть специфику отправки `https://reports.test-alfa.nbki.ru/af/v1/file/{имя}` прямо в интерфейсе.
 
 ---
 

@@ -1,9 +1,10 @@
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Container, Box, Typography, Snackbar, Alert } from '@mui/material';
+import { Container, Box, Typography, Snackbar, Alert, Tabs, Tab } from '@mui/material';
 import UploadSection from './components/UploadSection';
 import JournalSearchSection from './components/JournalSearchSection';
 import TicketsSection from './components/TicketsSection';
+import NbkiPage from './components/NbkiPage';
 import ErrorAlert from './components/ErrorAlert';
 import {
   uploadFile,
@@ -54,6 +55,7 @@ export default function App() {
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
+  const [currentPage, setCurrentPage] = useState('main');
 
   const { data: config } = useQuery({ queryKey: ['config'], queryFn: getConfig, refetchInterval: 30000 });
   const { data: lastFileData } = useQuery({ queryKey: ['last-file'], queryFn: getLastFile, refetchInterval: 5000 });
@@ -357,7 +359,7 @@ export default function App() {
         }}
       >
         <Container maxWidth="md">
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 2, mb: 2 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 2, mb: 1 }}>
             <Box
               component="img"
               src="/logo.png"
@@ -369,9 +371,18 @@ export default function App() {
             </Typography>
             <Box sx={{ width: 50 }} />
           </Box>
-          <Typography variant="body1" align="center" sx={{ opacity: 0.92, maxWidth: 560, mx: 'auto' }}>
-            Отправка XML в БКИ, автоопрос тикетов на двух площадках и журнал отправок — всё в одном окне.
-          </Typography>
+          <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
+            <Tabs
+              value={currentPage}
+              onChange={(_, value) => setCurrentPage(value)}
+              centered
+              textColor="primary"
+              indicatorColor="primary"
+            >
+              <Tab value="main" label="Основная страница" />
+              <Tab value="nbki" label="Страница НБКИ" />
+            </Tabs>
+          </Box>
         </Container>
       </Box>
 
@@ -379,24 +390,48 @@ export default function App() {
 
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <UploadSection
+        {currentPage === 'main' ? (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <UploadSection
+              selectedFile={selectedFile}
+              onFileSelect={handleFileSelect}
+              onUpload={handleUpload}
+              isUploading={uploadMutation.isPending}
+              lastUploadedFile={lastUploadedFile}
+              uploadSuccess={uploadSuccess}
+            />
+
+            <JournalSearchSection
+              onDocumentActivated={() => {
+                queryClient.invalidateQueries({ queryKey: ['last-file'] });
+                setTicketStates({});
+              }}
+            />
+
+            <TicketsSection
+              ticketCount={ticketCount}
+              enabled={ticketsEnabled}
+              ticketStates={ticketStates}
+              submission={lastFileData?.submission}
+              ticketUrls={lastFileData?.ticketUrls}
+              pollIntervals={{
+                ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+                ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+              }}
+              onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+              onStopPolling={handleStopPolling}
+              onDownload={handleDownload}
+              ticketBaseUrls={config?.nbkiTicketBaseUrls}
+            />
+          </Box>
+        ) : (
+          <NbkiPage
             selectedFile={selectedFile}
             onFileSelect={handleFileSelect}
             onUpload={handleUpload}
             isUploading={uploadMutation.isPending}
             lastUploadedFile={lastUploadedFile}
             uploadSuccess={uploadSuccess}
-          />
-
-          <JournalSearchSection
-            onDocumentActivated={() => {
-              queryClient.invalidateQueries({ queryKey: ['last-file'] });
-              setTicketStates({});
-            }}
-          />
-
-          <TicketsSection
             ticketCount={ticketCount}
             enabled={ticketsEnabled}
             ticketStates={ticketStates}
@@ -410,8 +445,9 @@ export default function App() {
             onStopPolling={handleStopPolling}
             onDownload={handleDownload}
             ticketBaseUrls={config?.nbkiTicketBaseUrls}
+            config={config}
           />
-        </Box>
+        )}
       </Container>
 
       <Snackbar
