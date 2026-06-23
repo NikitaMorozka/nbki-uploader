@@ -230,11 +230,7 @@ export default function JournalSearchSection({ onDocumentActivated }) {
                 color={selected.exists ? 'success' : 'default'}
                 variant="outlined"
               />
-              <Chip
-                label={`Отправленный файл: ${selected.uploadedFilename}`}
-                size="small"
-                variant="outlined"
-              />
+              {/* Removed uploaded file chip as it's not needed */}
               {selected.exists && (
                 <>
                   <Button

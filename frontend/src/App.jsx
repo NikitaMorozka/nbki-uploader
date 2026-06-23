@@ -344,29 +344,30 @@ export default function App() {
     <Box
       sx={{
         minHeight: '100vh',
-        background: 'linear-gradient(160deg, #fff5f5 0%, #ffe0e0 45%, #fff0f0 100%)',
+        backgroundColor: '#f5f6f7',
       }}
     >
       <Box
         sx={{
-          background: 'linear-gradient(135deg, #c41c1c 0%, #a01515 100%)',
-          color: 'white',
-          py: 4,
+          background: 'white',
+          color: 'rgba(0,0,0,0.87)',
+          py: 3,
           mb: 3,
-          boxShadow: '0 4px 24px rgba(196,28,28,0.25)',
+          boxShadow: '0 2px 8px rgba(15,20,25,0.06)',
         }}
       >
         <Container maxWidth="md">
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 2 }}>
-            <Typography variant="h4" sx={{ color: 'white', fontWeight: 700 }}>
-              Сервис отправки в НБКИ
-            </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 2, mb: 2 }}>
             <Box
               component="img"
               src="/logo.png"
               alt="Venets Bank"
               sx={{ height: 50, objectFit: 'contain' }}
             />
+            <Typography variant="h4" sx={{ fontWeight: 700, justifySelf: 'center', textAlign: 'center' }}>
+              Сервис отправки в НБКИ
+            </Typography>
+            <Box sx={{ width: 50 }} />
           </Box>
           <Typography variant="body1" align="center" sx={{ opacity: 0.92, maxWidth: 560, mx: 'auto' }}>
             Отправка XML в БКИ, автоопрос тикетов на двух площадках и журнал отправок — всё в одном окне.
