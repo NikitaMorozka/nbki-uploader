@@ -14,13 +14,15 @@ class AfSubmissionStorageService {
 
   _ensureDirs() {
     if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
+    if (!fs.existsSync(this.ticketsDir)) fs.mkdirSync(this.ticketsDir, { recursive: true });
   }
 
   getDocumentDir(documentBaseName) {
     if (!documentBaseName) {
       return this.dataDir;
     }
-    const dir = path.join(this.dataDir, documentBaseName);
+    const year = new Date().getFullYear();
+    const dir = path.join(this.dataDir, 'journal', String(year), documentBaseName);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return dir;
   }

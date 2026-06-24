@@ -306,7 +306,25 @@ class AfService {
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
-    runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
+    // Если итоговый файл подписи уже существует — не перезаписываем его.
+    if (fs.existsSync(sigPath)) {
+      logger.info('AF: подпись уже существует, пропускаем сжатие и подпись', { sigPath });
+      return { sigPath, outputFilename: path.basename(sigPath) };
+    }
+
+    // Если .zst уже есть — не перезаписываем его (избегаем запроса перезаписи zstd).
+    if (!fs.existsSync(zstPath)) {
+      runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
+    } else {
+      logger.info('AF: zst уже существует, пропускаем сжатие', { zstPath });
+    }
+
+    // Удаляем старый временный файл подписи, если он есть, чтобы CryptoArm создал свежий.
+    try {
+      if (fs.existsSync(signedXmlZstPath)) fs.unlinkSync(signedXmlZstPath);
+    } catch (err) {
+      logger.warn('AF: не удалось удалить старый временный файл подписи', { signedXmlZstPath, error: err.message });
+    }
 
     runCommand(config.cryptoArmBin, [
       'sign',
