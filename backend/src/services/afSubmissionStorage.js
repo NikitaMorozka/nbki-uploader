@@ -14,7 +14,6 @@ class AfSubmissionStorageService {
 
   _ensureDirs() {
     if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
-    if (!fs.existsSync(this.ticketsDir)) fs.mkdirSync(this.ticketsDir, { recursive: true });
   }
 
   getDocumentDir(documentBaseName) {
