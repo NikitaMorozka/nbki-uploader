@@ -42,8 +42,13 @@ const config = {
   tspUrl: process.env.TSP_URL || 'http://qs.cryptopro.ru/tsp/tsp.srf',
   zipCommand: process.env.ZIP_COMMAND || 'zip',
   zstdCommand: process.env.ZSTD_COMMAND || 'zstd',
-  nbkiDataDir: process.env.NBKI_DATA_DIR || './data-nbki',
-  nbkiLastUploadedFileName: process.env.NBKI_LAST_UPLOADED_FILE || 'nbki-last-uploaded-file.txt',
+  afDataDir: process.env.AF_DATA_DIR || './data-af',
+  afLastUploadedFileName: process.env.AF_LAST_UPLOADED_FILE || 'af-last-uploaded-file.txt',
+  afBaseUrl: process.env.AF_BASE_URL || 'https://reports.test-alfa.nbki.ru',
+  afUploadPath: process.env.AF_UPLOAD_PATH || '/af/v1/file',
+  afTicketBaseUrls: parseListEnv(process.env.AF_TICKET_BASE_URLS, [
+    'https://reports.test-alfa.nbki.ru',
+  ]),
 };
 
 module.exports = config;

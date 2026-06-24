@@ -142,13 +142,18 @@ export async function downloadJournalFolder(documentBaseName, year) {
   return data;
 }
 
-// ===== NBKI Page API =====
+// ===== AF Page API (мошенничество) =====
 
-export async function uploadFileNbki(file) {
+export async function getAfUploadStatus() {
+  const { data } = await api.get('/af/upload/status');
+  return data;
+}
+
+export async function uploadFileAf(file) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const { data } = await api.post('/nbki/upload', formData, {
+  const { data } = await api.post('/af/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 60000,
   });
@@ -161,7 +166,7 @@ export async function uploadFileNbki(file) {
   const deadline = Date.now() + 600000;
 
   while (Date.now() < deadline) {
-    const status = await getNbkiUploadStatus();
+    const status = await getAfUploadStatus();
     const phase = status.phase;
 
     if (phase === 'completed') {
@@ -171,8 +176,10 @@ export async function uploadFileNbki(file) {
         phase: 'completed',
         status: status.uploadSuccess ? 200 : 0,
         statusText: status.uploadSuccess ? 'OK' : 'Error',
-        message: status.message || (status.uploadSuccess ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке'),
-        body: status.uploadResponse ?? null,
+        message:
+          status.message ||
+          (status.uploadSuccess ? 'Файл отправлен (AF)' : 'Ошибка при отправке'),
+        body: status.submission?.uploadResponse ?? null,
         filename: status.outputFilename,
         documentBaseName: status.documentBaseName,
       };
@@ -201,25 +208,25 @@ export async function uploadFileNbki(file) {
   });
 }
 
-export async function getNbkiUploadStatus() {
-  const { data } = await api.get('/nbki/upload/status');
-  return data;
-}
-
-export async function fetchTicketNbki(ticketNumber, { manual = false } = {}) {
-  const { data } = await api.get(`/nbki/ticket/${ticketNumber}`, {
+export async function fetchTicketAf(ticketNumber, { manual = false } = {}) {
+  const { data } = await api.get(`/af/ticket/${ticketNumber}`, {
     params: manual ? { manual: 'true' } : {},
   });
   return data;
 }
 
-export async function getLastFileNbki() {
-  const { data } = await api.get('/nbki/last-file');
+export async function fetchTicketFileAf(ticketNumber) {
+  const { data } = await api.get(`/af/ticket/${ticketNumber}/file`);
   return data;
 }
 
-export async function getConfigNbki() {
-  const { data } = await api.get('/nbki/config');
+export async function getLastFileAf() {
+  const { data } = await api.get('/af/last-file');
+  return data;
+}
+
+export async function getConfigAf() {
+  const { data } = await api.get('/af/config');
   return data;
 }
 

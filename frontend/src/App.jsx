@@ -4,7 +4,7 @@ import { Container, Box, Typography, Snackbar, Alert, Tabs, Tab } from '@mui/mat
 import UploadSection from './components/UploadSection';
 import JournalSearchSection from './components/JournalSearchSection';
 import TicketsSection from './components/TicketsSection';
-import NbkiPage from './components/NbkiPage';
+import FraudPage from './components/FraudPage';
 import ErrorAlert from './components/ErrorAlert';
 import {
   uploadFile,
@@ -379,8 +379,8 @@ export default function App() {
               textColor="primary"
               indicatorColor="primary"
             >
-              <Tab value="main" label="Основная страница" />
-              <Tab value="nbki" label="Страница НБКИ" />
+              <Tab value="main" label="Отправка НБКИ" />
+              <Tab value="fraud" label="Отправка информации о мошенничестве" />
             </Tabs>
           </Box>
         </Container>
@@ -393,6 +393,7 @@ export default function App() {
         {currentPage === 'main' ? (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <UploadSection
+              title="Отправка НБКИ"
               selectedFile={selectedFile}
               onFileSelect={handleFileSelect}
               onUpload={handleUpload}
@@ -425,7 +426,7 @@ export default function App() {
             />
           </Box>
         ) : (
-          <NbkiPage />
+          <FraudPage />
         )}
       </Container>
 

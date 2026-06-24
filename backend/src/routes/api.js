@@ -7,8 +7,11 @@ const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
 const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
+const afService = require('../services/afService');
+const afSubmissionStorage = require('../services/afSubmissionStorage');
 const journalService = require('../services/journalService');
 const { buildTicketPollTargets } = require('../utils/filename');
+const { buildAfTicketPollTargets } = require('../utils/afFilename');
 
 const router = express.Router();
 
@@ -22,14 +25,14 @@ const upload = multer({
   limits: { fileSize: config.maxFileSizeMb * 1024 * 1024 },
 });
 
-// Отдельное хранилище для страницы НБКИ
-const nbkiUploadDir = path.join(config.nbkiDataDir, 'uploads');
-if (!fs.existsSync(nbkiUploadDir)) {
-  fs.mkdirSync(nbkiUploadDir, { recursive: true });
+// Отдельное хранилище для страницы AF (мошенничество)
+const afUploadDir = path.join(config.afDataDir, 'uploads');
+if (!fs.existsSync(afUploadDir)) {
+  fs.mkdirSync(afUploadDir, { recursive: true });
 }
 
-const uploadNbki = multer({
-  dest: nbkiUploadDir,
+const uploadAf = multer({
+  dest: afUploadDir,
   limits: { fileSize: config.maxFileSizeMb * 1024 * 1024 },
 });
 
@@ -444,53 +447,56 @@ router.get('/config', (_req, res) => {
   });
 });
 
-// ===== NBKI Page - Отдельное хранилище и независимая логика =====
+// ===== AF Page — отправка информации о мошенничестве =====
 
-let nbkiUploadJobRunning = false;
-const nbkiSubmissionState = {
-  phase: null,
-  message: null,
-  uploadSuccess: false,
-  uploadResponse: null,
-  outputFilename: null,
-  documentBaseName: null,
-  error: null,
-};
+let afUploadJobRunning = false;
 
-async function runNbkiUploadJob(xmlPath, originalName, documentBaseName) {
-  nbkiUploadJobRunning = true;
+async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
+  afUploadJobRunning = true;
 
   try {
-    nbkiSubmissionState.phase = 'processing';
-    nbkiSubmissionState.message = 'Подпись, упаковка и шифрование XML…';
-    nbkiSubmissionState.error = null;
+    afSubmissionStorage.updateUpload({
+      phase: 'processing',
+      message: 'Сжатие zstd, подпись CAdES-T и отправка…',
+      error: null,
+    });
 
-    const result = await nbkiService.uploadFile(xmlPath, originalName);
+    const result = await afService.uploadFile(xmlPath, originalName);
 
     if (result.outputFilename) {
-      fileStorage.saveLastUploadedFile(result.outputFilename, config.nbkiDataDir, config.nbkiLastUploadedFileName);
+      fileStorage.saveLastUploadedFile(
+        result.outputFilename,
+        config.afDataDir,
+        config.afLastUploadedFileName
+      );
     }
 
-    nbkiSubmissionState.phase = 'completed';
-    nbkiSubmissionState.message = result.success ? 'Файл отправлен в НБКИ' : 'Ошибка при отправке в НБКИ';
-    nbkiSubmissionState.uploadSuccess = result.success;
-    nbkiSubmissionState.uploadResponse = result.body;
-    nbkiSubmissionState.outputFilename = result.outputFilename || null;
-    nbkiSubmissionState.error = result.success ? null : (result.body || result.statusText);
+    afSubmissionStorage.updateUpload({
+      phase: 'completed',
+      message: result.success
+        ? 'Файл отправлен (AF)'
+        : 'Ошибка при отправке информации о мошенничестве',
+      uploadSuccess: result.success,
+      uploadResponse: result.body,
+      outputFilename: result.outputFilename || null,
+      error: result.success ? null : (result.body || result.statusText),
+    });
 
-    logger.info('NBKI: Фоновая отправка завершена', {
+    logger.info('AF: фоновая отправка завершена', {
       documentBaseName,
       success: result.success,
       outputFilename: result.outputFilename,
     });
   } catch (err) {
-    logger.error('NBKI: Фоновая отправка: ошибка', { error: err.message });
-    nbkiSubmissionState.phase = 'failed';
-    nbkiSubmissionState.message = 'Ошибка подготовки или отправки';
-    nbkiSubmissionState.uploadSuccess = false;
-    nbkiSubmissionState.error = err.message;
+    logger.error('AF: фоновая отправка: ошибка', { error: err.message });
+    afSubmissionStorage.updateUpload({
+      phase: 'failed',
+      message: 'Ошибка подготовки или отправки',
+      uploadSuccess: false,
+      error: err.message,
+    });
   } finally {
-    nbkiUploadJobRunning = false;
+    afUploadJobRunning = false;
     try {
       if (fs.existsSync(xmlPath)) {
         fs.unlinkSync(xmlPath);
@@ -501,13 +507,13 @@ async function runNbkiUploadJob(xmlPath, originalName, documentBaseName) {
   }
 }
 
-router.post('/nbki/upload', uploadNbki.single('file'), async (req, res, next) => {
+router.post('/af/upload', uploadAf.single('file'), async (req, res, next) => {
   try {
-    if (nbkiUploadJobRunning) {
+    if (afUploadJobRunning) {
       return res.status(409).json({
         success: false,
         accepted: false,
-        message: 'Уже выполняется отправка',
+        message: 'Уже выполняется отправка другого файла. Дождитесь завершения.',
       });
     }
 
@@ -515,60 +521,197 @@ router.post('/nbki/upload', uploadNbki.single('file'), async (req, res, next) =>
       return res.status(400).json({
         success: false,
         accepted: false,
-        message: 'Файл не загружен',
+        message: 'Файл не выбран',
       });
     }
 
     const originalName = req.file.originalname;
-    const xmlPath = req.file.path;
+    if (!originalName.toLowerCase().endsWith('.xml')) {
+      return res.status(400).json({
+        success: false,
+        accepted: false,
+        message: 'Допустим только XML-файл',
+      });
+    }
+
     const documentBaseName = path.basename(originalName, path.extname(originalName));
+    const tempPath = req.file.path;
+    const xmlPath = path.join(afUploadDir, originalName);
+    if (tempPath !== xmlPath) {
+      fs.renameSync(tempPath, xmlPath);
+    }
 
-    nbkiSubmissionState.phase = 'queued';
-    nbkiSubmissionState.message = 'В очереди…';
-    nbkiSubmissionState.documentBaseName = documentBaseName;
-    nbkiSubmissionState.outputFilename = null;
-    nbkiSubmissionState.error = null;
-
-    res.json({
-      success: true,
-      accepted: true,
-      message: 'Файл принят, выполняется подпись и отправка в фоне…',
+    afSubmissionStorage.createSubmission({
+      outputFilename: null,
+      documentBaseName,
+      originalName,
+      uploadSuccess: false,
+      uploadPhase: 'queued',
+      uploadMessage: 'Файл принят, начинается обработка…',
     });
 
-    runNbkiUploadJob(xmlPath, originalName, documentBaseName);
+    res.status(202).json({
+      success: true,
+      accepted: true,
+      phase: 'queued',
+      documentBaseName,
+      message: 'Файл принят. Идёт сжатие, подпись и отправка…',
+    });
+
+    setImmediate(() => {
+      runAfUploadJob(xmlPath, originalName, documentBaseName);
+    });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/nbki/upload/status', (_req, res) => {
+router.get('/af/upload/status', (_req, res) => {
   res.json({
-    phase: nbkiSubmissionState.phase,
-    message: nbkiSubmissionState.message,
-    uploadSuccess: nbkiSubmissionState.uploadSuccess,
-    uploadResponse: nbkiSubmissionState.uploadResponse,
-    outputFilename: nbkiSubmissionState.outputFilename,
-    documentBaseName: nbkiSubmissionState.documentBaseName,
-    error: nbkiSubmissionState.error,
+    success: true,
+    ...afSubmissionStorage.getUploadStatus(),
+    submission: afSubmissionStorage.getState(),
   });
 });
 
-router.get('/nbki/last-file', (_req, res) => {
-  const filename = fileStorage.getLastUploadedFile(config.nbkiDataDir, config.nbkiLastUploadedFileName);
+router.get('/af/ticket/:number', async (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.number, 10);
+    if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
+    }
+
+    const lastFile = fileStorage.getLastUploadedFile(
+      config.afDataDir,
+      config.afLastUploadedFileName
+    );
+    if (!lastFile) {
+      return res.status(400).json({
+        success: false,
+        message: 'Нет последнего отправленного файла. Сначала отправьте XML.',
+      });
+    }
+
+    const manual = req.query.manual === 'true' || req.query.manual === '1';
+    const pollCheck = afSubmissionStorage.canPollTicket(ticketNumber, { manual });
+    if (!pollCheck.allowed) {
+      if (pollCheck.retryAfterSec) {
+        const err = new Error(pollCheck.reason);
+        err.status = 429;
+        err.code = 'POLL_RATE_LIMIT';
+        err.retryAfterSec = pollCheck.retryAfterSec;
+        throw err;
+      }
+      return res.status(400).json({
+        success: false,
+        message: pollCheck.reason,
+        code: 'POLL_FORBIDDEN',
+        submission: afSubmissionStorage.getState(),
+      });
+    }
+
+    afSubmissionStorage.recordPoll(ticketNumber);
+
+    const result = await afService.fetchTicket(lastFile, ticketNumber);
+
+    const payload = {
+      success: result.status === 200,
+      status: result.status,
+      statusText: result.statusText,
+      message:
+        result.status === 200
+          ? `Тикет ${ticketNumber} успешно получен`
+          : result.notReady
+          ? `Тикет ${ticketNumber} ещё не готов (HTTP 404)`
+          : `Ошибка получения тикета ${ticketNumber}`,
+      ticketNumber,
+      filename: lastFile,
+      acceptanceStatusOK: result.acceptanceStatusOK,
+      notReady: result.notReady,
+      submission: afSubmissionStorage.getState(),
+      ticketUrls: result.ticketUrls,
+      fetchedUrl: result.fetchedUrl,
+      fetchedHost: result.fetchedHost,
+      attempts: result.attempts,
+    };
+
+    if (result.isBinary) {
+      payload.downloadFilename = result.downloadFilename;
+      payload.fileData = result.body;
+      payload.contentType = result.contentType;
+      payload.ticketXml = result.ticketXml;
+    } else {
+      payload.body = result.body;
+    }
+
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/af/ticket/:number/file', (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.number, 10);
+    if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
+    }
+
+    const prepared = afService.getTicketFile(ticketNumber);
+    if (!prepared) {
+      return res.status(404).json({
+        success: false,
+        message: `Тикет ${ticketNumber} не найден на сервере`,
+      });
+    }
+
+    res.json({
+      success: true,
+      ticketNumber,
+      downloadFilename: prepared.downloadFilename,
+      contentType: prepared.contentType,
+      fileData: prepared.buffer.toString('base64'),
+      acceptanceStatusOK: prepared.acceptanceStatusOK,
+      ticketXml: prepared.ticketXml,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/af/ticket/:number/xml', (req, res, next) => {
+  try {
+    const ticketNumber = parseInt(req.params.number, 10);
+    if (Number.isNaN(ticketNumber) || ticketNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Некорректный номер тикета' });
+    }
+
+    const ticketXml = afService.getTicketXmlContent(ticketNumber);
+    if (!ticketXml) {
+      return res.status(404).json({ success: false, message: `XML тикета ${ticketNumber} не найден` });
+    }
+
+    const ticket = afSubmissionStorage.getTicketState(ticketNumber);
+    res.json({
+      success: true,
+      ticketNumber,
+      ticketXml,
+      acceptanceStatusOK: ticket?.acceptanceStatusOK ?? null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/af/last-file', (_req, res) => {
+  const filename = fileStorage.getLastUploadedFile(
+    config.afDataDir,
+    config.afLastUploadedFileName
+  );
   const ticketUrls = filename
     ? {
-        1: buildTicketPollTargets(
-          config.nbkiTicketBaseUrls,
-          config.nbkiOutPath,
-          filename,
-          1
-        ),
-        2: buildTicketPollTargets(
-          config.nbkiTicketBaseUrls,
-          config.nbkiOutPath,
-          filename,
-          2
-        ),
+        1: buildAfTicketPollTargets(config.afTicketBaseUrls, filename, 1),
+        2: buildAfTicketPollTargets(config.afTicketBaseUrls, filename, 2),
       }
     : null;
 
@@ -576,56 +719,41 @@ router.get('/nbki/last-file', (_req, res) => {
     success: true,
     filename,
     ticketCount: config.ticketCount,
-    upload: nbkiSubmissionState,
-    nbkiOutBaseUrls: config.nbkiTicketBaseUrls.map(
-      (base) => `${base.replace(/\/$/, '')}${config.nbkiOutPath}`
+    submission: afSubmissionStorage.getState(),
+    upload: afSubmissionStorage.getUploadStatus(),
+    afBaseUrls: config.afTicketBaseUrls.map(
+      (base) => `${base.replace(/\/$/, '')}${config.afUploadPath}`
     ),
     ticketUrls,
   });
 });
 
-router.get('/nbki/ticket/:n', async (req, res, next) => {
-  try {
-    const ticketNumber = parseInt(req.params.n, 10);
-    const manual = req.query.manual === 'true';
-
-    const ticketTargets = buildTicketPollTargets(
-      config.nbkiTicketBaseUrls,
-      config.nbkiOutPath,
-      nbkiSubmissionState.outputFilename || 'unknown',
-      ticketNumber
-    );
-
-    const result = await nbkiService.fetchTicket(ticketNumber, ticketTargets, { manual });
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/nbki/config', (_req, res) => {
-  const lastFile = fileStorage.getLastUploadedFile(config.nbkiDataDir, config.nbkiLastUploadedFileName);
-  const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
-  const exampleEncPath = lastFile
-    ? path.join(config.nbkiDataDir, 'uploads', lastFile)
-    : path.join(config.nbkiDataDir, 'uploads', 'DOCUMENT.zip.enc');
+router.get('/af/config', (_req, res) => {
+  const lastFile = fileStorage.getLastUploadedFile(
+    config.afDataDir,
+    config.afLastUploadedFileName
+  );
+  const exampleSigPath = lastFile
+    ? path.join(config.afDataDir, 'uploads', lastFile)
+    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.sig');
 
   res.json({
     success: true,
     ticketCount: config.ticketCount,
     ticket1PollIntervalMs: config.ticket1PollIntervalMs,
     ticket2PollIntervalMs: config.ticket2PollIntervalMs,
-    nbkiBaseUrl: config.nbkiBaseUrl,
-    nbkiOutPath: config.nbkiOutPath,
-    nbkiTicketBaseUrls: config.nbkiTicketBaseUrls,
+    afBaseUrl: config.afBaseUrl,
+    afUploadPath: config.afUploadPath,
+    afTicketBaseUrls: config.afTicketBaseUrls,
     uploadPollIntervalMs: 2000,
     upload: {
-      url: uploadUrl,
-      pathnm: config.nbkiUploadPathnm,
+      url: `${config.afBaseUrl.replace(/\/$/, '')}${config.afUploadPath}`,
       useCurlCprocsp: config.useNbkiCurlCprocsp,
       curlCommand: config.nbkiCurlCprocspCommand,
       cert: config.nbkiCurlCprocspCert || null,
-      exampleCommand: nbkiService.formatUploadCommand(exampleEncPath),
+      exampleCommand: lastFile
+        ? afService.formatUploadCommand(exampleSigPath, lastFile)
+        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.sig'),
       lastUploadedFile: lastFile,
     },
   });

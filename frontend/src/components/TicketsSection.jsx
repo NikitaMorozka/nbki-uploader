@@ -148,6 +148,9 @@ export default function TicketsSection({
   onFetchTicket,
   onStopPolling,
   onDownload,
+  disabledHint = 'Сначала отправьте файл в НБКИ или выберите документ в журнале',
+  downloadLabel = 'Скачать ZIP',
+  pollInfoExtra,
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
@@ -174,11 +177,12 @@ export default function TicketsSection({
           <strong>{formatInterval(ticket1IntervalMs)}</strong>, тикет 2 —{' '}
           <strong>{formatInterval(ticket2IntervalMs)}</strong>. Тикет 2 может прийти раньше
           тикета 1. После остановки автоопроса — ручной запрос любого тикета.
+          {pollInfoExtra ? ` ${pollInfoExtra}` : ''}
         </Alert>
 
         {!enabled && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Сначала отправьте файл в НБКИ или выберите документ в журнале
+            {disabledHint}
           </Typography>
         )}
 
@@ -258,7 +262,7 @@ export default function TicketsSection({
                       startIcon={<DownloadIcon />}
                       onClick={() => onDownload(num)}
                     >
-                      Скачать ZIP
+                      {downloadLabel}
                     </Button>
                   )}
                 </Box>

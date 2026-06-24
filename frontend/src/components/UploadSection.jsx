@@ -12,6 +12,10 @@ import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import SendIcon from '@mui/icons-material/Send';
 
 export default function UploadSection({
+  title = 'Отправка НБКИ',
+  uploadButtonLabel = 'Отправка в БКИ',
+  uploadingMessage = 'Подпись, шифрование и отправка в НБКИ…',
+  successMessage = 'Файл успешно отправлен',
   selectedFile,
   onFileSelect,
   onUpload,
@@ -25,7 +29,7 @@ export default function UploadSection({
     <Card>
       <CardContent>
         <Typography variant="h6" gutterBottom>
-          Отправка файла в НБКИ
+          {title}
         </Typography>
 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -63,18 +67,18 @@ export default function UploadSection({
             disabled={!selectedFile || isUploading}
             sx={{ minWidth: 170 }}
           >
-            Отправка в БКИ
+            {uploadButtonLabel}
           </Button>
         </Box>
 
         {isUploading && (
           <Typography variant="body2" color="primary.main" sx={{ mb: 1 }}>
-            Подпись, шифрование и отправка в НБКИ…
+            {uploadingMessage}
           </Typography>
         )}
 
         {uploadSuccess && (
-          <Chip label="Файл успешно отправлен" color="success" sx={{ mb: 1 }} />
+          <Chip label={successMessage} color="success" sx={{ mb: 1 }} />
         )}
 
         {lastUploadedFile && (

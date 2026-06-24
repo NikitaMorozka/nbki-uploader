@@ -1,19 +1,19 @@
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Box, Container } from '@mui/material';
+import { Box } from '@mui/material';
 import UploadSection from './UploadSection';
 import TicketsSection from './TicketsSection';
 import ErrorAlert from './ErrorAlert';
 import {
-  uploadFileNbki,
-  fetchTicketNbki,
-  getLastFileNbki,
-  getConfigNbki,
+  uploadFileAf,
+  fetchTicketAf,
+  fetchTicketFileAf,
+  getLastFileAf,
+  getConfigAf,
   parseApiError,
 } from '../api/client';
 import { downloadBase64File } from '../utils/download';
 
-/** Пауза с возможностью прервать автоопрос */
 function sleepUntilAbort(ms, ticketNumber, abortRef) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -41,18 +41,25 @@ function formatInterval(ms) {
   return `${ms / 1000} сек`;
 }
 
-export default function NbkiPage() {
+export default function FraudPage() {
   const queryClient = useQueryClient();
   const pollAbortRef = useRef({});
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
-  const [uploadPhase, setUploadPhase] = useState(null);
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
 
-  const { data: config } = useQuery({ queryKey: ['config-nbki'], queryFn: getConfigNbki, refetchInterval: 30000 });
-  const { data: lastFileData } = useQuery({ queryKey: ['last-file-nbki'], queryFn: getLastFileNbki, refetchInterval: 5000 });
+  const { data: config } = useQuery({
+    queryKey: ['config-af'],
+    queryFn: getConfigAf,
+    refetchInterval: 30000,
+  });
+  const { data: lastFileData } = useQuery({
+    queryKey: ['last-file-af'],
+    queryFn: getLastFileAf,
+    refetchInterval: 5000,
+  });
 
   const lastUploadedFile = lastFileData?.filename ?? null;
   const ticketCount = config?.ticketCount ?? 2;
@@ -104,7 +111,7 @@ export default function NbkiPage() {
         });
 
         try {
-          const data = await fetchTicketNbki(ticketNumber, { manual });
+          const data = await fetchTicketAf(ticketNumber, { manual });
 
           if (data.success) {
             return data;
@@ -122,7 +129,7 @@ export default function NbkiPage() {
                 : `Тикет ${ticketNumber} ещё не готов (404). Следующий опрос через ${formatInterval(intervalMs)}`,
               nextPollAt: manual ? null : nextPollAt,
             });
-            queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+            queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
 
             if (manual) break;
 
@@ -150,7 +157,7 @@ export default function NbkiPage() {
               statusMessage: `Слишком частый опрос. Повтор через ${err.retryAfterSec ?? Math.ceil(waitMs / 1000)} сек`,
               nextPollAt: manual ? null : nextPollAt,
             });
-            queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+            queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
 
             if (manual) break;
 
@@ -208,9 +215,8 @@ export default function NbkiPage() {
             success: true,
             fileData: data.fileData,
             downloadFilename: data.downloadFilename,
-            contentType: data.contentType || 'application/zip',
+            contentType: data.contentType || 'application/xml',
             acceptanceStatusOK: data.acceptanceStatusOK,
-            usedFallback: data.usedFallback,
             fetchedUrl: data.fetchedUrl,
             fetchedHost: data.fetchedHost,
             ticketUrls: data.ticketUrls,
@@ -219,7 +225,7 @@ export default function NbkiPage() {
             nextPollAt: null,
           },
         }));
-        queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+        queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
       } catch (error) {
         const err = parseApiError(error);
         setTicketStates((prev) => ({
@@ -247,15 +253,13 @@ export default function NbkiPage() {
   }, [handleFetchTicket, ticketCount]);
 
   const uploadMutation = useMutation({
-    mutationFn: uploadFileNbki,
+    mutationFn: uploadFileAf,
     onMutate: () => {
-      setUploadPhase('queued');
       setTicketStates({});
     },
     onSuccess: (data) => {
-      setUploadPhase(data.phase || (data.success ? 'completed' : 'failed'));
       setUploadSuccess(data.success);
-      queryClient.invalidateQueries({ queryKey: ['last-file-nbki'] });
+      queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
 
       if (data.success) {
         setGlobalError(null);
@@ -263,19 +267,16 @@ export default function NbkiPage() {
           startAutoPolling();
         }
       } else {
-        const err = {
+        setGlobalError({
           status: data.status,
           statusText: data.statusText,
           message: data.message,
           body: data.body,
-        };
-        setGlobalError(err);
+        });
       }
     },
     onError: (error) => {
-      setUploadPhase('failed');
-      const err = parseApiError(error);
-      setGlobalError(err);
+      setGlobalError(parseApiError(error));
     },
   });
 
@@ -289,44 +290,73 @@ export default function NbkiPage() {
     if (state?.fileData) {
       downloadBase64File(
         state.fileData,
-        state.downloadFilename || `ticket${ticketNumber}.zip`,
-        state.contentType || 'application/zip'
+        state.downloadFilename || `ticket${ticketNumber}.xml`,
+        state.contentType || 'application/xml'
       );
       return;
     }
+
+    try {
+      const data = await fetchTicketFileAf(ticketNumber);
+      if (data.success && data.fileData) {
+        setTicketStates((prev) => ({
+          ...prev,
+          [ticketNumber]: {
+            ...prev[ticketNumber],
+            success: true,
+            fileData: data.fileData,
+            downloadFilename: data.downloadFilename,
+            contentType: data.contentType,
+            acceptanceStatusOK: data.acceptanceStatusOK,
+            ticketXml: data.ticketXml || prev[ticketNumber]?.ticketXml,
+          },
+        }));
+        downloadBase64File(
+          data.fileData,
+          data.downloadFilename || `ticket${ticketNumber}.xml`,
+          data.contentType || 'application/xml'
+        );
+      }
+    } catch (error) {
+      setGlobalError(parseApiError(error));
+    }
   };
+
   return (
-    <Box sx={{ minHeight: '100vh', backgroundColor: '#f5f6f7' }}>
-      <Container maxWidth="md" sx={{ pb: 4, pt: 3 }}>
-        <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <UploadSection
-            selectedFile={selectedFile}
-            onFileSelect={handleFileSelect}
-            onUpload={handleUpload}
-            isUploading={uploadMutation.isPending}
-            lastUploadedFile={lastUploadedFile}
-            uploadSuccess={uploadSuccess}
-          />
+      <UploadSection
+        title="Отправка информации о мошенничестве"
+        uploadButtonLabel="Отправить"
+        uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
+        successMessage="Файл успешно отправлен"
+        selectedFile={selectedFile}
+        onFileSelect={handleFileSelect}
+        onUpload={handleUpload}
+        isUploading={uploadMutation.isPending}
+        lastUploadedFile={lastUploadedFile}
+        uploadSuccess={uploadSuccess}
+      />
 
-          <TicketsSection
-            ticketCount={ticketCount}
-            enabled={ticketsEnabled}
-            ticketStates={ticketStates}
-            submission={lastFileData?.upload}
-            ticketUrls={lastFileData?.ticketUrls}
-            pollIntervals={{
-              ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-              ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-            }}
-            onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-            onStopPolling={handleStopPolling}
-            onDownload={handleDownload}
-            ticketBaseUrls={config?.nbkiTicketBaseUrls}
-          />
-        </Box>
-      </Container>
+      <TicketsSection
+        ticketCount={ticketCount}
+        enabled={ticketsEnabled}
+        ticketStates={ticketStates}
+        submission={lastFileData?.submission}
+        ticketUrls={lastFileData?.ticketUrls}
+        pollIntervals={{
+          ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+          ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+        }}
+        onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+        onStopPolling={handleStopPolling}
+        onDownload={handleDownload}
+        ticketBaseUrls={config?.afTicketBaseUrls}
+        disabledHint="Сначала отправьте XML с информацией о мошенничестве"
+        downloadLabel="Скачать XML"
+        pollInfoExtra="Тикеты: .ZST.SIG → zstd -d → XML."
+      />
     </Box>
   );
 }
