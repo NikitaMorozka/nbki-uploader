@@ -9,13 +9,20 @@ class AfSubmissionStorageService {
   constructor() {
     this.dataDir = config.afDataDir;
     this.statePath = path.join(this.dataDir, STATE_FILE);
-    this.ticketsDir = path.join(this.dataDir, 'tickets');
     this._ensureDirs();
   }
 
   _ensureDirs() {
     if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
-    if (!fs.existsSync(this.ticketsDir)) fs.mkdirSync(this.ticketsDir, { recursive: true });
+  }
+
+  getDocumentDir(documentBaseName) {
+    if (!documentBaseName) {
+      return this.dataDir;
+    }
+    const dir = path.join(this.dataDir, documentBaseName);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    return dir;
   }
 
   _read() {
@@ -61,6 +68,9 @@ class AfSubmissionStorageService {
       },
     };
     this._write(state);
+    if (meta.documentBaseName) {
+      this.getDocumentDir(meta.documentBaseName);
+    }
     logger.info('AF: создана запись отправки', {
       filename: meta.outputFilename,
       documentBaseName: meta.documentBaseName,
@@ -126,7 +136,7 @@ class AfSubmissionStorageService {
       return { allowed: false, reason: 'Некорректный номер тикета' };
     }
 
-    if (!manual && ticket.downloadedAt) {
+    if (ticket.downloadedAt) {
       return {
         allowed: false,
         reason: `Тикет ${ticketNumber} уже получен.`,
@@ -178,8 +188,16 @@ class AfSubmissionStorageService {
     logger.info('AF: тикет сохранён', { ticketNumber, ...meta });
   }
 
-  saveTicketFile(ticketNumber, buffer, filename) {
-    const filePath = path.join(this.ticketsDir, `ticket${ticketNumber}_${filename}`);
+  saveUploadFile(buffer, filename, documentBaseName) {
+    const dir = this.getDocumentDir(documentBaseName);
+    const filePath = path.join(dir, filename);
+    fs.writeFileSync(filePath, buffer);
+    return path.resolve(filePath);
+  }
+
+  saveTicketFile(ticketNumber, buffer, filename, documentBaseName) {
+    const dir = this.getDocumentDir(documentBaseName);
+    const filePath = path.join(dir, `ticket${ticketNumber}_${filename}`);
     fs.writeFileSync(filePath, buffer);
     return path.resolve(filePath);
   }
@@ -191,8 +209,10 @@ class AfSubmissionStorageService {
       return null;
     }
 
+    const documentBaseName = state.documentBaseName;
+    const dir = this.getDocumentDir(documentBaseName);
     const xmlFilename = ticket.downloadFilename;
-    const xmlPath = path.resolve(path.join(this.ticketsDir, `ticket${ticketNumber}_${xmlFilename}`));
+    const xmlPath = path.resolve(path.join(dir, `ticket${ticketNumber}_${xmlFilename}`));
     if (fs.existsSync(xmlPath)) {
       return {
         filePath: xmlPath,
@@ -200,12 +220,12 @@ class AfSubmissionStorageService {
         rawDownloadFilename: ticket.rawDownloadFilename || null,
         acceptanceStatusOK: ticket.acceptanceStatusOK,
         ticketXmlContent: ticket.ticketXmlContent || null,
-        documentBaseName: state.documentBaseName,
+        documentBaseName,
       };
     }
 
     const rawFilename = ticket.rawDownloadFilename || xmlFilename;
-    const rawPath = path.resolve(path.join(this.ticketsDir, `ticket${ticketNumber}_${rawFilename}`));
+    const rawPath = path.resolve(path.join(dir, `ticket${ticketNumber}_${rawFilename}`));
     if (!fs.existsSync(rawPath)) {
       return null;
     }
@@ -216,7 +236,7 @@ class AfSubmissionStorageService {
       rawDownloadFilename: rawFilename,
       acceptanceStatusOK: ticket.acceptanceStatusOK,
       ticketXmlContent: ticket.ticketXmlContent || null,
-      documentBaseName: state.documentBaseName,
+      documentBaseName,
     };
   }
 }

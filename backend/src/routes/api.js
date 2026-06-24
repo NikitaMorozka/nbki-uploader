@@ -593,6 +593,33 @@ router.get('/af/ticket/:number', async (req, res, next) => {
     }
 
     const manual = req.query.manual === 'true' || req.query.manual === '1';
+    const savedTicket = afSubmissionStorage.getTicketState(ticketNumber);
+
+    if (savedTicket?.downloadedAt) {
+      const prepared = afService.getTicketFile(ticketNumber);
+      if (prepared) {
+        return res.json({
+          success: true,
+          status: 200,
+          statusText: 'OK',
+          message: `Тикет ${ticketNumber} уже получен`,
+          ticketNumber,
+          filename: lastFile,
+          acceptanceStatusOK: prepared.acceptanceStatusOK,
+          notReady: false,
+          submission: afSubmissionStorage.getState(),
+          ticketUrls: null,
+          fetchedUrl: null,
+          fetchedHost: null,
+          attempts: [],
+          downloadFilename: prepared.downloadFilename,
+          fileData: prepared.buffer.toString('base64'),
+          contentType: prepared.contentType,
+          ticketXml: prepared.ticketXml,
+        });
+      }
+    }
+
     const pollCheck = afSubmissionStorage.canPollTicket(ticketNumber, { manual });
     if (!pollCheck.allowed) {
       if (pollCheck.retryAfterSec) {

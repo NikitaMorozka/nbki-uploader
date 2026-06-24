@@ -6,6 +6,7 @@ const config = require('../config');
 const logger = require('../logger');
 const afSubmissionStorage = require('./afSubmissionStorage');
 const {
+  getAfDocumentBaseName,
   buildAfUploadFilename,
   buildAfTicketPollTargets,
 } = require('../utils/afFilename');
@@ -185,12 +186,76 @@ function runCurlCprocspBinaryUpload(url, filePath) {
   return String(result.stdout || '').trim();
 }
 
-function extractZstFromSignedTicket(sigPath, zstPath) {
+function findExtractedZstPath(outputDir, sigPath) {
+  const expectedName = path.basename(sigPath, '.SIG');
+  const expectedLower = expectedName.toLowerCase();
+  const candidates = fs.readdirSync(outputDir).filter((name) => {
+    const lower = name.toLowerCase();
+    return (
+      lower === expectedLower ||
+      lower === `${expectedLower}.zst` ||
+      lower === expectedLower.replace(/\.zst$/i, '') ||
+      lower === expectedLower.replace(/\.zst$/i, '') + '.zst'
+    );
+  });
+  if (candidates.length === 1) {
+    return path.join(outputDir, candidates[0]);
+  }
+  return null;
+}
+
+function getPossibleExtractedNames(sigPath) {
+  const basename = path.basename(sigPath, '.SIG');
+  const normalized = basename.replace(/\.ZST$/i, '');
+  const names = [basename];
+  if (!basename.toLowerCase().endsWith('.zst')) {
+    names.push(`${basename}.ZST`);
+  }
+  if (normalized !== basename) {
+    names.unshift(normalized);
+    names.push(`${normalized}.ZST`);
+  }
+  return [...new Set(names)];
+}
+
+function findExtractedZstPath(outputDir, sigPath) {
+  const candidates = getPossibleExtractedNames(sigPath).map((name) => path.join(outputDir, name));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const basename = path.basename(sigPath, '.SIG').replace(/\.ZST$/i, '');
+  const prefix = basename.toLowerCase();
+  const files = fs.readdirSync(outputDir);
+  for (const file of files) {
+    const lower = file.toLowerCase();
+    if (
+      lower === `${prefix}.zst` ||
+      lower === prefix ||
+      lower.startsWith(`${prefix}(`) ||
+      lower.startsWith(`${prefix}.zst(`)
+    ) {
+      return path.join(outputDir, file);
+    }
+  }
+
+  return null;
+}
+
+function extractZstFromSignedTicket(sigPath, outputDir) {
   const workDir = path.dirname(sigPath);
   const sigResolved = path.resolve(sigPath);
-  const outputDir = path.dirname(zstPath);
+  const expectedPaths = getPossibleExtractedNames(sigResolved).map((name) => path.join(outputDir, name));
 
-  logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, zstPath, outputDir });
+  cleanupFiles(expectedPaths);
+  const candidate = findExtractedZstPath(outputDir, sigResolved);
+  if (candidate) {
+    cleanupFiles([candidate]);
+  }
+
+  logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, outputDir });
 
   runCommand(config.cryptoArmBin, [
     'verify',
@@ -198,9 +263,12 @@ function extractZstFromSignedTicket(sigPath, zstPath) {
     '--unsign', outputDir,
   ], workDir);
 
-  if (!fs.existsSync(zstPath)) {
+  const extractedPath = findExtractedZstPath(outputDir, sigResolved);
+  if (!extractedPath) {
     throw new Error(`Не удалось извлечь ZST из подписи: ${sigPath}`);
   }
+
+  return extractedPath;
 }
 
 function decompressZstToXml(zstPath, xmlPath) {
@@ -212,17 +280,15 @@ function prepareAfTicketDownload(rawPath, rawFilename, ticketNumber) {
   const dir = path.dirname(rawPathResolved);
   const documentBaseName = rawFilename.replace(/_TICKET\d+\.ZST\.SIG$/i, '');
   const xmlFilename = `${documentBaseName}_TICKET${ticketNumber}.xml`;
-  const zstFilename = `${documentBaseName}_TICKET${ticketNumber}.ZST`;
-  const zstPath = path.join(dir, zstFilename);
   const xmlPath = path.join(dir, `ticket${ticketNumber}_${xmlFilename}`);
 
-  cleanupFiles([zstPath, xmlPath]);
+  cleanupFiles([xmlPath]);
 
-  extractZstFromSignedTicket(rawPathResolved, zstPath);
-  decompressZstToXml(zstPath, xmlPath);
+  const extractedZstPath = extractZstFromSignedTicket(rawPathResolved, dir);
+  decompressZstToXml(extractedZstPath, xmlPath);
 
   const buffer = fs.readFileSync(xmlPath);
-  cleanupFiles([zstPath]);
+  cleanupFiles([extractedZstPath]);
 
   return {
     buffer,
@@ -310,6 +376,16 @@ class AfService {
         originalName
       );
       sigPath = preparedSigPath;
+      const documentBaseName = path.basename(originalName, path.extname(originalName));
+      try {
+        afSubmissionStorage.saveUploadFile(fs.readFileSync(sigPath), path.basename(sigPath), documentBaseName);
+      } catch (saveErr) {
+        logger.warn('AF: не удалось сохранить подпись в папку документа', {
+          error: saveErr.message,
+          documentBaseName,
+          sigPath,
+        });
+      }
 
       let uploadResult;
       try {
@@ -408,6 +484,9 @@ class AfService {
     const successAttempt = attempts.find((item) => item.status === 200 && item.data);
     const response = successAttempt || attempts[attempts.length - 1];
     const downloadFilename = successAttempt?.filename || pollPlan.targets[0]?.filename;
+    const state = afSubmissionStorage.getState();
+    const documentBaseName =
+      state?.documentBaseName || getAfDocumentBaseName(uploadedFilename);
 
     for (const attempt of attempts) {
       if (attempt.localPath && attempt !== successAttempt) {
@@ -429,7 +508,8 @@ class AfService {
       const rawPath = afSubmissionStorage.saveTicketFile(
         ticketNumber,
         response.data,
-        downloadFilename
+        downloadFilename,
+        documentBaseName
       );
       const prepared = prepareAfTicketDownload(rawPath, downloadFilename, ticketNumber);
 
