@@ -188,10 +188,14 @@ function runCurlCprocspBinaryUpload(url, filePath) {
 function extractZstFromSignedTicket(sigPath, zstPath) {
   const workDir = path.dirname(sigPath);
   const sigResolved = path.resolve(sigPath);
+  const outputDir = path.dirname(zstPath);
+
+  logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, zstPath, outputDir });
 
   runCommand(config.cryptoArmBin, [
     'verify',
     '--source-file', sigResolved,
+    '--unsign', outputDir,
   ], workDir);
 
   if (!fs.existsSync(zstPath)) {
