@@ -387,23 +387,12 @@ class AfService {
   async uploadFile(filePath, originalName) {
     const documentBaseName = path.basename(originalName, path.extname(originalName));
     let sigPath = null;
-
     try {
       const { sigPath: preparedSigPath, outputFilename } = await this.transformXmlToSigned(
         filePath,
         originalName
       );
       sigPath = preparedSigPath;
-      const documentBaseName = path.basename(originalName, path.extname(originalName));
-      try {
-        afSubmissionStorage.saveUploadFile(fs.readFileSync(sigPath), path.basename(sigPath), documentBaseName);
-      } catch (saveErr) {
-        logger.warn('AF: не удалось сохранить подпись в папку документа', {
-          error: saveErr.message,
-          documentBaseName,
-          sigPath,
-        });
-      }
 
       let uploadResult;
       try {
@@ -417,6 +406,19 @@ class AfService {
           success: false,
           headers: {},
         };
+      }
+
+      // Save signature file and journal entry only if upload succeeded
+      if (uploadResult && uploadResult.success) {
+        try {
+          afSubmissionStorage.saveUploadFile(fs.readFileSync(sigPath), path.basename(sigPath), documentBaseName);
+        } catch (saveErr) {
+          logger.warn('AF: не удалось сохранить подпись в папку документа', {
+            error: saveErr.message,
+            documentBaseName,
+            sigPath,
+          });
+        }
       }
 
       return {

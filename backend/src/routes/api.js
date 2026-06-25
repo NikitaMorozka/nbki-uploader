@@ -288,6 +288,40 @@ router.get('/journal/search', (req, res) => {
   });
 });
 
+// AF journal search (мошенничество)
+router.get('/af/search', (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (!query) {
+    return res.status(400).json({ success: false, message: 'Укажите номер или имя XML' });
+  }
+
+  const q = query.replace(/\.(xml|zst|zst.sig|zst.sig)$/i, '');
+  const journalRoot = path.join(config.afDataDir, 'journal');
+  if (!fs.existsSync(journalRoot)) {
+    return res.json({ success: true, query, count: 0, documents: [] });
+  }
+
+  const matches = [];
+  for (const year of fs.readdirSync(journalRoot)) {
+    const yearDir = path.join(journalRoot, year);
+    if (!fs.statSync(yearDir).isDirectory()) continue;
+
+    for (const name of fs.readdirSync(yearDir)) {
+      const docDir = path.join(yearDir, name);
+      if (!fs.statSync(docDir).isDirectory()) continue;
+      if (name.includes(q) || name === q) {
+        matches.push({ documentBaseName: name, year, dir: docDir });
+      }
+    }
+  }
+
+  const documents = matches
+    .sort((a, b) => a.documentBaseName.localeCompare(b.documentBaseName))
+    .map((m) => ({ documentBaseName: m.documentBaseName, year: m.year }));
+
+  res.json({ success: true, query, count: documents.length, documents });
+});
+
 function packTicketFetchResult(result, ticketNumber) {
   return {
     ticketNumber,

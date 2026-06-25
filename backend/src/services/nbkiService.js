@@ -315,8 +315,6 @@ class NbkiService {
 
   async uploadFile(filePath, originalName) {
     const documentBaseName = path.basename(originalName, path.extname(originalName));
-    journalService.prepareDocumentDir(documentBaseName);
-
     const xmlPath = filePath;
     let sigPath = null;
     let zipPath = null;
@@ -334,10 +332,6 @@ class NbkiService {
       sigPath = result.sigPath;
       zipPath = result.zipPath;
       encPath = result.encPath;
-
-      const zipBuffer = fs.readFileSync(zipPath);
-      journalService.saveZip(documentBaseName, zipBuffer);
-
       try {
         uploadResult = await this.uploadEncryptedFile(encPath);
       } catch (uploadErr) {
@@ -349,6 +343,17 @@ class NbkiService {
           success: false,
           headers: {},
         };
+      }
+
+      // Only save document files into journal if upload succeeded
+      if (uploadResult && uploadResult.success) {
+        try {
+          const zipBuffer = fs.readFileSync(zipPath);
+          journalService.prepareDocumentDir(documentBaseName);
+          journalService.saveZip(documentBaseName, zipBuffer);
+        } catch (saveErr) {
+          logger.warn('Не удалось сохранить ZIP в журнал', { documentBaseName, error: saveErr.message });
+        }
       }
 
       return {

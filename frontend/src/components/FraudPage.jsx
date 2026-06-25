@@ -4,6 +4,7 @@ import { Box } from '@mui/material';
 import UploadSection from './UploadSection';
 import TicketsSection from './TicketsSection';
 import ErrorAlert from './ErrorAlert';
+import { TextField, Button, List, ListItem, ListItemText } from '@mui/material';
 import {
   uploadFileAf,
   fetchTicketAf,
@@ -49,6 +50,8 @@ export default function FraudPage() {
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
 
   const { data: config } = useQuery({
     queryKey: ['config-af'],
@@ -72,6 +75,18 @@ export default function FraudPage() {
     }
     setSelectedFile(file);
     setGlobalError(null);
+  };
+
+  const handleSearch = async () => {
+    setGlobalError(null);
+    setSearchResults([]);
+    if (!searchQuery) return;
+    try {
+      const { data } = await import('../api/client').then((m) => m.searchAfJournal(searchQuery));
+      if (data && data.documents) setSearchResults(data.documents);
+    } catch (err) {
+      setGlobalError(parseApiError(err));
+    }
   };
 
   const updateTicketPollState = useCallback((ticketNumber, patch) => {
@@ -338,6 +353,26 @@ export default function FraudPage() {
         lastUploadedFile={lastUploadedFile}
         uploadSuccess={uploadSuccess}
       />
+
+      <Box>
+        <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
+          <TextField
+            label="Поиск в журнале AF"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            size="small"
+            fullWidth
+          />
+          <Button variant="contained" onClick={handleSearch}>Поиск</Button>
+        </Box>
+        <List>
+          {searchResults.map((r) => (
+            <ListItem key={`${r.year}-${r.documentBaseName}`}>
+              <ListItemText primary={`${r.documentBaseName} — ${r.year}`} />
+            </ListItem>
+          ))}
+        </List>
+      </Box>
 
       <TicketsSection
         ticketCount={ticketCount}

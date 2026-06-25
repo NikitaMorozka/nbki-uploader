@@ -230,4 +230,9 @@ export async function getConfigAf() {
   return data;
 }
 
+export async function searchAfJournal(query) {
+  const { data } = await api.get('/af/search', { params: { q: query } });
+  return data;
+}
+
 export default api;

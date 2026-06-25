@@ -61,6 +61,8 @@ class SubmissionStorageService {
       },
     };
     this._write(state);
+    // Do not create any document directories here. Directory creation
+    // should happen only when files are saved after successful upload.
     logger.info('Создана запись отправки', {
       filename: meta.outputFilename,
       documentBaseName: meta.documentBaseName,

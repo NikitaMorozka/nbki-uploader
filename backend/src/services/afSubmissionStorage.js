@@ -69,9 +69,8 @@ class AfSubmissionStorageService {
       },
     };
     this._write(state);
-    if (meta.documentBaseName) {
-      this.getDocumentDir(meta.documentBaseName);
-    }
+    // Do not create document directory here. Directory should be created
+    // only when a file is actually saved (after successful upload).
     logger.info('AF: создана запись отправки', {
       filename: meta.outputFilename,
       documentBaseName: meta.documentBaseName,
