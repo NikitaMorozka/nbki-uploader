@@ -10,14 +10,14 @@ function parseListEnv(value, fallback) {
 
 const config = {
   port: parseInt(process.env.PORT || '3001', 10),
-  nbkiBaseUrl: process.env.NBKI_BASE_URL || 'https://reports.demo.nbki.ru',
+  nbkiBaseUrl: process.env.NBKI_BASE_URL || 'https://reports.nbki.ru',
   nbkiUploadPath: process.env.NBKI_UPLOAD_PATH || '/inout/cgi-bin/uploadvb.cgi',
   nbkiUploadPathnm: process.env.NBKI_UPLOAD_PATHNM || 'uploadGUTDF',
   nbkiOutPath: process.env.NBKI_OUT_PATH || '/inout/outGUTDF',
   /** Базовые URL для опроса тикетов (несколько площадок параллельно) */
   nbkiTicketBaseUrls: parseListEnv(process.env.NBKI_TICKET_BASE_URLS, [
-    'https://reports.demo.nbki.ru',
-    'https://icrs.demo.nbki.ru',
+    'https://reports.nbki.ru',
+    'https://icrs.nbki.ru',
   ]),
   useNbkiCurlCprocsp: process.env.NBKI_USE_CURL_CPROCSP !== 'false',
   nbkiCurlCprocspCommand: process.env.NBKI_CURL_CPROCSP_COMMAND || 'curl-cprocsp',
