@@ -44,10 +44,10 @@ const config = {
   zstdCommand: process.env.ZSTD_COMMAND || 'zstd',
   afDataDir: process.env.AF_DATA_DIR || './data-af',
   afLastUploadedFileName: process.env.AF_LAST_UPLOADED_FILE || 'af-last-uploaded-file.txt',
-  afBaseUrl: process.env.AF_BASE_URL || 'https://reports.test-alfa.nbki.ru',
+  afBaseUrl: process.env.AF_BASE_URL || 'https://file-hub.nbki.ru',
   afUploadPath: process.env.AF_UPLOAD_PATH || '/af/v1/file',
   afTicketBaseUrls: parseListEnv(process.env.AF_TICKET_BASE_URLS, [
-    'https://reports.test-alfa.nbki.ru',
+    'https://file-hub.nbki.ru',
   ]),
 };
 
