@@ -367,7 +367,7 @@ export default function App() {
               sx={{ height: 50, objectFit: 'contain' }}
             />
             <Typography variant="h4" sx={{ fontWeight: 700, justifySelf: 'center', textAlign: 'center' }}>
-              Сервис отправки в НБКИ
+              ТЕСТОВАЯ ОТПРАВКА НБКИ
             </Typography>
             <Box sx={{ width: 50 }} />
           </Box>
@@ -379,7 +379,7 @@ export default function App() {
               textColor="primary"
               indicatorColor="primary"
             >
-              <Tab value="main" label="Отправка НБКИ" />
+              <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
               <Tab value="fraud" label="Отправка информации о мошенничестве" />
             </Tabs>
           </Box>
@@ -393,7 +393,7 @@ export default function App() {
         {currentPage === 'main' ? (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <UploadSection
-              title="Отправка НБКИ"
+              title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
               selectedFile={selectedFile}
               onFileSelect={handleFileSelect}
               onUpload={handleUpload}
