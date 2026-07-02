@@ -11,6 +11,7 @@ const { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets } = requir
 const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
+  const commandText = `${command} ${args.join(' ')}`;
   logger.info('Выполнение команды', { command, args, cwd });
   const result = spawnSync(command, args, {
     cwd,
@@ -19,19 +20,29 @@ function runCommand(command, args, cwd) {
     timeout: config.commandTimeoutMs,
   });
 
+  const stderr = String(result.stderr || '').trim();
+  const stdout = String(result.stdout || '').trim();
+
   if (result.error) {
-    throw new Error(`Команда не выполнена: ${result.error.message}`);
+    if (result.error.code === 'ETIMEDOUT' || result.signal === 'SIGTERM') {
+      throw new Error(
+        `Команда ${commandText} не выполнена: превышено время ожидания ${config.commandTimeoutMs} мс.` +
+          (stderr || stdout ? ` ${stderr || stdout}` : '')
+      );
+    }
+    throw new Error(`Команда ${commandText} не выполнена: ${result.error.message}. ${stderr || stdout}`);
   }
 
-  if (result.status !== 0) {
-    const stderr = String(result.stderr || '').trim();
-    const stdout = String(result.stdout || '').trim();
-    throw new Error(
-      `Команда ${command} ${args.join(' ')} завершилась с кодом ${result.status}. ${stderr || stdout}`
-    );
+  if (result.status !== 0 || result.signal) {
+    const exitInfo = result.signal
+      ? `завершена сигналом ${result.signal}`
+      : result.status !== null
+      ? `завершилась с кодом ${result.status}`
+      : 'завершилась по неизвестной причине';
+    throw new Error(`Команда ${commandText} ${exitInfo}. ${stderr || stdout}`);
   }
 
-  return String(result.stdout || '').trim();
+  return stdout;
 }
 
 function cleanupFiles(files) {
