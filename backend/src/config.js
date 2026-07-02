@@ -3,14 +3,26 @@ require('dotenv').config();
 function sanitizeEnvValue(value, fallback) {
   if (!value || !String(value).trim()) return fallback;
   return String(value)
-    .replace(/[\u200B-\u200F\uFEFF]/g, '')
-    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[\u200B-\u200F\uFEFF]/g, '') // Zero-width characters
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, '') // Non-breaking and other spaces
+    .replace(/[\u0000-\u001F\u007F]/g, '') // Control characters
     .trim();
 }
 
 function normalizeThumbprint(value, fallback) {
   const normalized = sanitizeEnvValue(value, fallback);
-  return normalized ? normalized.replace(/\s+/g, '') : normalized;
+  if (!normalized) return normalized;
+  
+  // Remove all whitespace and special characters, keep only hex digits
+  const hexOnly = normalized.replace(/\s+/g, '').replace(/[^0-9A-Fa-f]/g, '');
+  
+  // Validate that we got a reasonable thumbprint (40 chars for SHA-1 hex)
+  if (hexOnly.length !== 40) {
+    console.warn(`⚠️ Certificate thumbprint length is ${hexOnly.length}, expected 40 (SHA-1). Value: "${normalized}". Using fallback.`);
+    return fallback;
+  }
+  
+  return hexOnly.toUpperCase();
 }
 
 function parseListEnv(value, fallback) {

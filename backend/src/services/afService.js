@@ -14,7 +14,23 @@ const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicke
 
 function runCommand(command, args, cwd) {
   const commandText = `${command} ${args.join(' ')}`;
-  logger.info('AF: выполнение команды', { command, args, cwd });
+  
+  // Enhanced logging for cryptoarm commands
+  let debugInfo = { command, cwd };
+  if (command.includes('cryptoarm')) {
+    // Log certificate parameters with hex dump for debugging hidden characters
+    debugInfo.argsWithHex = args.map((arg, idx) => {
+      if (arg === '--cert' || arg === '--encrypt') {
+        const nextArg = args[idx + 1];
+        if (nextArg && nextArg.match(/^[0-9A-Fa-f]+$/)) {
+          return `${arg}/${nextArg} (hex: ${Buffer.from(nextArg).toString('hex')})`;
+        }
+      }
+      return arg;
+    }).filter(Boolean);
+  }
+  
+  logger.info('AF: выполнение команды', debugInfo);
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
