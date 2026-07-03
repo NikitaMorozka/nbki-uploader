@@ -1,4 +1,5 @@
 require('dotenv').config();
+const path = require('path');
 
 function parseListEnv(value, fallback) {
   if (!value || !String(value).trim()) return fallback;
@@ -30,7 +31,7 @@ const config = {
   ticket1PollIntervalMs: parseInt(process.env.TICKET1_POLL_INTERVAL_MS || '60000', 10),
   ticket2PollIntervalMs: parseInt(process.env.TICKET2_POLL_INTERVAL_MS || '300000', 10),
   maxFileSizeMb: parseInt(process.env.MAX_FILE_SIZE_MB || '50', 10),
-  dataDir: process.env.DATA_DIR || './data',
+  dataDir: process.env.DATA_DIR || path.resolve(__dirname, '..', '..', '..', 'data-nbki-uploader', 'data'),
   lastUploadedFileName: process.env.LAST_UPLOADED_FILE || 'last-uploaded-file.txt',
   requestTimeoutMs: parseInt(process.env.REQUEST_TIMEOUT_MS || '120000', 10),
   uploadTimeoutMs: parseInt(process.env.UPLOAD_TIMEOUT_MS || '600000', 10),
@@ -42,7 +43,7 @@ const config = {
   tspUrl: process.env.TSP_URL || 'http://qs.cryptopro.ru/tsp/tsp.srf',
   zipCommand: process.env.ZIP_COMMAND || 'zip',
   zstdCommand: process.env.ZSTD_COMMAND || 'zstd',
-  afDataDir: process.env.AF_DATA_DIR || './data-af',
+  afDataDir: process.env.AF_DATA_DIR || path.resolve(__dirname, '..', '..', '..', 'data-nbki-uploader', 'data-af'),
   afLastUploadedFileName: process.env.AF_LAST_UPLOADED_FILE || 'af-last-uploaded-file.txt',
   afBaseUrl: process.env.AF_BASE_URL || 'https://file-hub.nbki.ru',
   afUploadPath: process.env.AF_UPLOAD_PATH || '/af/v1/file',

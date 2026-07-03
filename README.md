@@ -36,7 +36,7 @@ nbki-uploader/
 │   │   ├── routes/api.js          ← REST API
 │   │   ├── services/
 │   │   │   ├── nbkiService.js     ← отправка, опрос тикетов
-│   │   │   ├── journalService.js  ← журнал data/journal/
+│   │   │   ├── journalService.js  ← журнал в ../data-nbki-uploader/data/journal/
 │   │   │   └── submissionStorage.js ← состояние тикетов, лимиты опроса
 │   │   └── utils/filename.js      ← формирование URL тикетов
 │   └── package.json
@@ -46,7 +46,9 @@ nbki-uploader/
 │       ├── api/client.js          ← HTTP-клиент
 │       ├── theme.js               ← цвета и стиль
 │       └── components/            ← UI-блоки
-├── data/                          ← журнал, uploads (создаётся автоматически)
+├── ../data-nbki-uploader/
+│   ├── data/                     ← журнал, uploads (создаётся автоматически)
+│   └── data-af/                  ← AF файлы и журнал
 └── .env.example
 ```
 
@@ -153,7 +155,7 @@ TICKET2_POLL_INTERVAL_MS=300000   # 5 минут — тикет 2
 
 ## Журнал
 
-Путь: `data/journal/{год}/{имя_xml}/`
+Путь: `../data-nbki-uploader/data/journal/{год}/{имя_xml}/`
 
 В каждой папке до 3 файлов:
 - `{имя}.zip` — исходный архив
