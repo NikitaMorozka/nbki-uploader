@@ -15,10 +15,10 @@ function runCommand(command, args, cwd) {
   
   // Enhanced logging for cryptoarm commands
   let debugInfo = { command, cwd };
-  if (command.includes('cryptoarm')) {
+  if (command.includes('cryptoarm') || command.includes('cryptcp')) {
     // Log certificate parameters with hex dump for debugging hidden characters
     debugInfo.argsWithHex = args.map((arg, idx) => {
-      if (arg === '--cert' || arg === '--encrypt') {
+      if (arg === '--cert' || arg === '--encrypt' || arg === '-thumbprint') {
         const nextArg = args[idx + 1];
         if (nextArg && nextArg.match(/^[0-9A-Fa-f]+$/)) {
           return `${arg}/${nextArg} (hex: ${Buffer.from(nextArg).toString('hex')})`;
@@ -276,31 +276,46 @@ class NbkiService {
     const xmlPathResolved = path.resolve(xmlPath);
     const baseName = path.basename(originalName, path.extname(originalName));
     const sigPath = path.join(workDir, `${baseName}.xml.sig`);
+    const xmlSgnPath = path.join(workDir, `${baseName}.xml.sgn`);
     const zipPath = path.join(workDir, `${baseName}.zip`);
+    const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
     const encPath = path.join(workDir, `${baseName}.zip.enc`);
 
-    runCommand(config.cryptoArmBin, [
-      'sign',
-      '--no-sandbox',
-      '--cert', config.signCert,
-      '--standard', 'CAdES-T',
-      '--tsp', config.tspUrl,
-      '--enc', 'DER',
-      '--ext', 'sig',
-      '--detached',
-      '--source-file', xmlPathResolved,
+    cleanupFiles([sigPath, xmlSgnPath, zipPath, p7ePath, encPath]);
+
+    runCommand(config.cryptcpBin, [
+      '-signf',
+      '-cadest',
+      '-detach',
+      '-der',
+      '-thumbprint',
+      config.signCert,
+      '-cadesTSA',
+      config.tspUrl,
+      xmlPathResolved,
     ], workDir);
+
+    if (!fs.existsSync(xmlSgnPath)) {
+      throw new Error(`cryptcp не создал файл подписи: ${xmlSgnPath}`);
+    }
+    fs.renameSync(xmlSgnPath, sigPath);
 
     runCommand(config.zipCommand, ['-j', zipPath, xmlPathResolved, sigPath], workDir);
 
-    runCommand(config.cryptoArmBin, [
-      'encrypt',
-      '--no-sandbox',
-      '--cert', config.encryptCert,
-      '--enc', 'DER',
-      '--ext', 'enc',
-      '--source-file', zipPath,
+    runCommand(config.cryptcpBin, [
+      '-encrf',
+      '-der',
+      '-thumbprint',
+      config.encryptCert,
+      zipPath,
     ], workDir);
+
+    if (!fs.existsSync(p7ePath)) {
+      throw new Error(`cryptcp не создал зашифрованный файл: ${p7ePath}`);
+    }
+    fs.renameSync(p7ePath, encPath);
+
+    cleanupFiles([sigPath, zipPath]);
 
     return { sigPath, zipPath, encPath };
   }

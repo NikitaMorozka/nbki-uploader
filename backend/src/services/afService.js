@@ -15,12 +15,12 @@ const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicke
 function runCommand(command, args, cwd) {
   const commandText = `${command} ${args.join(' ')}`;
   
-  // Enhanced logging for cryptoarm commands
+  // Enhanced logging for cryptographic commands
   let debugInfo = { command, cwd };
-  if (command.includes('cryptoarm')) {
+  if (command.includes('cryptcp') || command.includes('cryptoarm')) {
     // Log certificate parameters with hex dump for debugging hidden characters
     debugInfo.argsWithHex = args.map((arg, idx) => {
-      if (arg === '--cert' || arg === '--encrypt') {
+      if (arg === '--cert' || arg === '--encrypt' || arg === '-thumbprint') {
         const nextArg = args[idx + 1];
         if (nextArg && nextArg.match(/^[0-9A-Fa-f]+$/)) {
           return `${arg}/${nextArg} (hex: ${Buffer.from(nextArg).toString('hex')})`;
@@ -284,11 +284,10 @@ function extractZstFromSignedTicket(sigPath, outputDir) {
 
   logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, outputDir });
 
-  runCommand(config.cryptoArmBin, [
-    'verify',
-    '--no-sandbox',
-    '--source-file', sigResolved,
-    '--unsign', outputDir,
+  runCommand(config.cryptcpBin, [
+    '-verify',
+    '-unsign',
+    sigResolved,
   ], workDir);
 
   const extractedPath = findExtractedZstPath(outputDir, sigResolved);
@@ -347,26 +346,27 @@ class AfService {
       logger.info('AF: zst уже существует, пропускаем сжатие', { zstPath });
     }
 
-    // Удаляем старый временный файл подписи, если он есть, чтобы CryptoArm создал свежий.
+    // Удаляем старый временный файл подписи, если он есть, чтобы cryptcp создал свежий.
     try {
       if (fs.existsSync(signedXmlZstPath)) fs.unlinkSync(signedXmlZstPath);
     } catch (err) {
       logger.warn('AF: не удалось удалить старый временный файл подписи', { signedXmlZstPath, error: err.message });
     }
 
-    runCommand(config.cryptoArmBin, [
-      'sign',
-      '--no-sandbox',
-      '--cert', config.signCert,
-      '--standard', 'CAdES-T',
-      '--tsp', config.tspUrl,
-      '--enc', 'DER',
-      '--ext', 'sig',
-      '--source-file', zstPath,
+    runCommand(config.cryptcpBin, [
+      '-signf',
+      '-attached',
+      '-strict',
+      '-cadest',
+      '-cadestsa',
+      config.tspUrl,
+      '-thumbprint',
+      config.signCert,
+      zstPath,
     ], workDir);
 
     if (!fs.existsSync(signedXmlZstPath)) {
-      throw new Error(`CryptoArm не создал файл подписи: ${signedXmlZstPath}`);
+      throw new Error(`cryptcp не создал файл подписи: ${signedXmlZstPath}`);
     }
 
     fs.renameSync(signedXmlZstPath, sigPath);

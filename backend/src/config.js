@@ -61,7 +61,6 @@ const config = {
   uploadTimeoutMs: parseInt(process.env.UPLOAD_TIMEOUT_MS || '600000', 10),
   ticketCount: parseInt(process.env.TICKET_COUNT || '2', 10),
   commandTimeoutMs: parseInt(process.env.COMMAND_TIMEOUT_MS || '300000', 10),
-  cryptoArmBin: sanitizeEnvValue(process.env.CRYPTOARM_BIN, '/opt/cryptoarm/cryptoarm'),
   signCert: normalizeThumbprint(process.env.SIGN_CERT, '03B58971006CB49EAB477A00CCBD4BC0F6'),
   encryptCert: normalizeThumbprint(process.env.ENCRYPT_CERT, '03E93776006CB402A44AB86C95DD1660A3'),
   tspUrl: sanitizeEnvValue(process.env.TSP_URL, 'http://qs.cryptopro.ru/tsp/tsp.srf'),

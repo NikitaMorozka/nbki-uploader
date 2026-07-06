@@ -68,7 +68,7 @@ function errorHandler(err, req, res, _next) {
 
   if (rawMessage.includes('SIGSEGV')) {
     payload.message =
-      'CryptoArm аварийно завершился сигналом SIGSEGV. ' +
+      'Криптопро/cryptcp аварийно завершился сигналом SIGSEGV. ' +
       'Проверьте корректность параметров и идентификатора сертификата, особенно на наличие невидимых символов в SIGN_CERT.';
     payload.status = 0;
   }
