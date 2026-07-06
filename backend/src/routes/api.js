@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const config = require('../config');
 const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
@@ -38,7 +39,23 @@ const uploadAf = multer({
 
 let uploadJobRunning = false;
 
-async function runUploadJob(xmlPath, originalName, documentBaseName) {
+function createUploadJobDir(baseUploadDir) {
+  const jobId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const jobDir = path.join(baseUploadDir, 'jobs', jobId);
+  fs.mkdirSync(jobDir, { recursive: true });
+  return jobDir;
+}
+
+function cleanupUploadJobDir(jobDir) {
+  if (!jobDir) return;
+  try {
+    fs.rmSync(jobDir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+}
+
+async function runUploadJob(xmlPath, originalName, documentBaseName, jobDir) {
   uploadJobRunning = true;
 
   try {
@@ -78,13 +95,7 @@ async function runUploadJob(xmlPath, originalName, documentBaseName) {
     });
   } finally {
     uploadJobRunning = false;
-    try {
-      if (fs.existsSync(xmlPath)) {
-        fs.unlinkSync(xmlPath);
-      }
-    } catch {
-      // ignore
-    }
+    cleanupUploadJobDir(jobDir);
   }
 }
 
@@ -107,8 +118,9 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     }
 
     const documentBaseName = path.basename(originalName, path.extname(originalName));
+    const jobDir = createUploadJobDir(uploadDir);
     const tempPath = req.file.path;
-    const xmlPath = path.join(uploadDir, originalName);
+    const xmlPath = path.join(jobDir, originalName);
     if (tempPath !== xmlPath) {
       fs.renameSync(tempPath, xmlPath);
     }
@@ -131,7 +143,7 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     });
 
     setImmediate(() => {
-      runUploadJob(xmlPath, originalName, documentBaseName);
+      runUploadJob(xmlPath, originalName, documentBaseName, jobDir);
     });
   } catch (err) {
     next(err);
@@ -485,7 +497,7 @@ router.get('/config', (_req, res) => {
 
 let afUploadJobRunning = false;
 
-async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
+async function runAfUploadJob(xmlPath, originalName, documentBaseName, jobDir) {
   afUploadJobRunning = true;
 
   try {
@@ -531,13 +543,7 @@ async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
     });
   } finally {
     afUploadJobRunning = false;
-    try {
-      if (fs.existsSync(xmlPath)) {
-        fs.unlinkSync(xmlPath);
-      }
-    } catch {
-      // ignore
-    }
+    cleanupUploadJobDir(jobDir);
   }
 }
 
@@ -569,8 +575,9 @@ router.post('/af/upload', uploadAf.single('file'), async (req, res, next) => {
     }
 
     const documentBaseName = path.basename(originalName, path.extname(originalName));
+    const jobDir = createUploadJobDir(afUploadDir);
     const tempPath = req.file.path;
-    const xmlPath = path.join(afUploadDir, originalName);
+    const xmlPath = path.join(jobDir, originalName);
     if (tempPath !== xmlPath) {
       fs.renameSync(tempPath, xmlPath);
     }
@@ -593,7 +600,7 @@ router.post('/af/upload', uploadAf.single('file'), async (req, res, next) => {
     });
 
     setImmediate(() => {
-      runAfUploadJob(xmlPath, originalName, documentBaseName);
+      runAfUploadJob(xmlPath, originalName, documentBaseName, jobDir);
     });
   } catch (err) {
     next(err);

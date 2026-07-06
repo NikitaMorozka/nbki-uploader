@@ -213,24 +213,6 @@ function runCurlCprocspBinaryUpload(url, filePath) {
   return String(result.stdout || '').trim();
 }
 
-function findExtractedZstPath(outputDir, sigPath) {
-  const expectedName = path.basename(sigPath, '.SIG');
-  const expectedLower = expectedName.toLowerCase();
-  const candidates = fs.readdirSync(outputDir).filter((name) => {
-    const lower = name.toLowerCase();
-    return (
-      lower === expectedLower ||
-      lower === `${expectedLower}.zst` ||
-      lower === expectedLower.replace(/\.zst$/i, '') ||
-      lower === expectedLower.replace(/\.zst$/i, '') + '.zst'
-    );
-  });
-  if (candidates.length === 1) {
-    return path.join(outputDir, candidates[0]);
-  }
-  return null;
-}
-
 function getPossibleExtractedNames(sigPath) {
   const basename = path.basename(sigPath, '.SIG');
   const normalized = basename.replace(/\.ZST$/i, '');
@@ -336,25 +318,10 @@ class AfService {
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
-    // Если итоговый файл подписи уже существует — не перезаписываем его.
-    if (fs.existsSync(sigPath)) {
-      logger.info('AF: подпись уже существует, пропускаем сжатие и подпись', { sigPath });
-      return { sigPath, outputFilename: path.basename(sigPath) };
-    }
+    // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
+    cleanupFiles([zstPath, signedXmlZstPath, sigPath]);
 
-    // Если .zst уже есть — не перезаписываем его (избегаем запроса перезаписи zstd).
-    if (!fs.existsSync(zstPath)) {
-      runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
-    } else {
-      logger.info('AF: zst уже существует, пропускаем сжатие', { zstPath });
-    }
-
-    // Удаляем старый временный файл подписи, если он есть, чтобы cryptcp создал свежий.
-    try {
-      if (fs.existsSync(signedXmlZstPath)) fs.unlinkSync(signedXmlZstPath);
-    } catch (err) {
-      logger.warn('AF: не удалось удалить старый временный файл подписи', { signedXmlZstPath, error: err.message });
-    }
+    runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
 
     runCommand(config.cryptcpBin, [
       '-signf',

@@ -142,7 +142,7 @@ const config = {
   tspUrl: sanitizeEnvValue(process.env.TSP_URL, 'http://qs.cryptopro.ru/tsp/tsp.srf'),
   zipCommand: sanitizeEnvValue(process.env.ZIP_COMMAND, 'zip'),
   zstdCommand: sanitizeEnvValue(process.env.ZSTD_COMMAND, 'zstd'),
-  afDataDir: sanitizeEnvValue(process.env.AF_DATA_DIR, './data-af'),
+  afDataDir: process.env.AF_DATA_DIR || './data-af',
   afLastUploadedFileName: sanitizeEnvValue(process.env.AF_LAST_UPLOADED_FILE, 'af-last-uploaded-file.txt'),
   afBaseUrl: sanitizeEnvValue(process.env.AF_BASE_URL, 'https://reports.test-alfa.nbki.ru'),
   afUploadPath: sanitizeEnvValue(process.env.AF_UPLOAD_PATH, '/af/v1/file'),

@@ -47,6 +47,7 @@ nbki-uploader/
 │       ├── theme.js               ← цвета и стиль
 │       └── components/            ← UI-блоки
 ├── data/                          ← журнал, uploads (создаётся автоматически)
+├── data-af/                       ← AF файлы и журнал
 └── .env.example
 ```
 
