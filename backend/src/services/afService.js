@@ -284,9 +284,11 @@ function extractZstFromSignedTicket(sigPath, outputDir) {
 
   logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, outputDir });
 
+  // `cryptcp -unsign` is parsed as `-u sign` by CryptoPro on Linux,
+  // which tries to open the user store named "nsign".
   runCommand(config.cryptcpBin, [
     '-verify',
-    '-unsign',
+    '-attached',
     sigResolved,
   ], workDir);
 
