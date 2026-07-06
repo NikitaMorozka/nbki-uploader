@@ -31,8 +31,14 @@ function runCommand(command, args, cwd) {
   }
   
   logger.info('AF: выполнение команды', debugInfo);
+  const env = { ...process.env };
+  if (command.includes('cryptoarm')) {
+    env.ELECTRON_RUN_AS_NODE = '1';
+  }
+
   const result = spawnSync(command, args, {
     cwd,
+    env,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
     timeout: config.commandTimeoutMs,
@@ -286,6 +292,7 @@ function extractZstFromSignedTicket(sigPath, outputDir) {
 
   runCommand(config.cryptoArmBin, [
     'verify',
+    '--no-sandbox',
     '--source-file', sigResolved,
     '--unsign', outputDir,
   ], workDir);
@@ -355,6 +362,7 @@ class AfService {
 
     runCommand(config.cryptoArmBin, [
       'sign',
+      '--no-sandbox',
       '--cert', config.signCert,
       '--standard', 'CAdES-T',
       '--tsp', config.tspUrl,
