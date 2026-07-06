@@ -1,3 +1,4 @@
+const { spawnSync } = require('child_process');
 require('dotenv').config();
 
 function sanitizeEnvValue(value, fallback) {
@@ -9,6 +10,81 @@ function sanitizeEnvValue(value, fallback) {
     .trim();
 }
 
+function parseCertmgrCertificates(output) {
+  const lines = String(output || '').split(/\r?\n/);
+  const certs = [];
+  let current = {};
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^=+$/u.test(line) || /^\d+-+$/u.test(line)) {
+      if (current.serial || current.sha1) {
+        certs.push(current);
+      }
+      current = {};
+      continue;
+    }
+
+    const serialMatch = line.match(/^Serial\s*:\s*(.+)$/i);
+    if (serialMatch) {
+      current.serial = serialMatch[1].trim();
+      continue;
+    }
+
+    const sha1Match = line.match(/^SHA1 Thumbprint\s*:\s*(.+)$/i);
+    if (sha1Match) {
+      current.sha1 = sha1Match[1].trim();
+      continue;
+    }
+  }
+
+  if (current.serial || current.sha1) {
+    certs.push(current);
+  }
+
+  return certs.map((cert) => ({
+    serial: cert.serial ? cert.serial.replace(/^0x/i, '').toLowerCase() : null,
+    sha1: cert.sha1 ? cert.sha1.replace(/\s+/g, '').toLowerCase() : null,
+  })).filter((cert) => cert.sha1);
+}
+
+let cachedCertmgrCertificates = null;
+function getCertmgrCertificates() {
+  if (cachedCertmgrCertificates) return cachedCertmgrCertificates;
+
+  try {
+    const result = spawnSync('/opt/cprocsp/bin/amd64/certmgr', ['-list', '-all'], {
+      encoding: 'utf8',
+      timeout: 10000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+
+    if (result.error || result.status !== 0) {
+      return [];
+    }
+
+    cachedCertmgrCertificates = parseCertmgrCertificates(result.stdout);
+    return cachedCertmgrCertificates;
+  } catch {
+    return [];
+  }
+}
+
+function resolveCertificateThumbprint(value) {
+  const certs = getCertmgrCertificates();
+  if (!certs.length) return value;
+
+  const normalized = String(value).toLowerCase();
+  const directMatch = certs.find((cert) => cert.sha1 === normalized);
+  if (directMatch) return directMatch.sha1;
+
+  const serialMatch = certs.find((cert) => cert.serial === normalized);
+  if (serialMatch) return serialMatch.sha1;
+
+  return normalized;
+}
+
 function normalizeThumbprint(value, fallback) {
   const normalized = sanitizeEnvValue(value, fallback);
   if (!normalized) return normalized;
@@ -16,15 +92,13 @@ function normalizeThumbprint(value, fallback) {
   // Remove all whitespace and special characters, keep only hex digits
   const hexOnly = normalized.replace(/\s+/g, '').replace(/[^0-9A-Fa-f]/g, '');
   
-  // Validate that we got a reasonable thumbprint (40 chars for SHA-1 hex)
+  // Validate that we got a reasonable thumbprint or serial (40 chars for SHA-1 or serial hex)
   if (hexOnly.length !== 40) {
     console.warn(`⚠️ Certificate thumbprint length is ${hexOnly.length}, expected 40 (SHA-1). Value: "${normalized}". Using fallback.`);
     return fallback;
   }
 
-  // CryptoPro's cryptcp on Linux is case-sensitive when searching by thumbprint.
-  // Return lower-case hex to match system-stored thumbprints (common on Linux).
-  return hexOnly.toLowerCase();
+  return resolveCertificateThumbprint(hexOnly);
 }
 
 function parseListEnv(value, fallback) {
@@ -63,8 +137,8 @@ const config = {
   uploadTimeoutMs: parseInt(process.env.UPLOAD_TIMEOUT_MS || '600000', 10),
   ticketCount: parseInt(process.env.TICKET_COUNT || '2', 10),
   commandTimeoutMs: parseInt(process.env.COMMAND_TIMEOUT_MS || '300000', 10),
-  signCert: normalizeThumbprint(process.env.SIGN_CERT, '03B58971006CB49EAB477A00CCBD4BC0F6'),
-  encryptCert: normalizeThumbprint(process.env.ENCRYPT_CERT, '03E93776006CB402A44AB86C95DD1660A3'),
+  signCert: normalizeThumbprint(process.env.SIGN_CERT, 'e98c4f5d25db4af0a083be4e3a12357c63753588'),
+  encryptCert: normalizeThumbprint(process.env.ENCRYPT_CERT, '235a84a1c3207f56169d121893c230a4197d6e29'),
   tspUrl: sanitizeEnvValue(process.env.TSP_URL, 'http://qs.cryptopro.ru/tsp/tsp.srf'),
   zipCommand: sanitizeEnvValue(process.env.ZIP_COMMAND, 'zip'),
   zstdCommand: sanitizeEnvValue(process.env.ZSTD_COMMAND, 'zstd'),
