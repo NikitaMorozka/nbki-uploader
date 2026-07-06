@@ -21,8 +21,10 @@ function normalizeThumbprint(value, fallback) {
     console.warn(`⚠️ Certificate thumbprint length is ${hexOnly.length}, expected 40 (SHA-1). Value: "${normalized}". Using fallback.`);
     return fallback;
   }
-  
-  return hexOnly.toUpperCase();
+
+  // CryptoPro's cryptcp on Linux is case-sensitive when searching by thumbprint.
+  // Return lower-case hex to match system-stored thumbprints (common on Linux).
+  return hexOnly.toLowerCase();
 }
 
 function parseListEnv(value, fallback) {
