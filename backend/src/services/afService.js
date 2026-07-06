@@ -286,18 +286,19 @@ function extractZstFromSignedTicket(sigPath, outputDir) {
 
   // `cryptcp -unsign` is parsed as `-u sign` by CryptoPro on Linux,
   // which tries to open the user store named "nsign".
+  const outputPath = path.join(outputDir, path.basename(sigResolved, '.SIG'));
   runCommand(config.cryptcpBin, [
     '-verify',
     '-attached',
     sigResolved,
+    outputPath,
   ], workDir);
 
-  const extractedPath = findExtractedZstPath(outputDir, sigResolved);
-  if (!extractedPath) {
+  if (!fs.existsSync(outputPath)) {
     throw new Error(`Не удалось извлечь ZST из подписи: ${sigPath}`);
   }
 
-  return extractedPath;
+  return outputPath;
 }
 
 function decompressZstToXml(zstPath, xmlPath) {
