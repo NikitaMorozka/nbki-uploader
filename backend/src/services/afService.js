@@ -315,31 +315,37 @@ class AfService {
     const xmlPathResolved = path.resolve(xmlPath);
     const baseName = path.basename(originalName, path.extname(originalName));
     const zstPath = path.join(workDir, `${baseName}.xml.zst`);
+    const zstSgnPath = path.join(workDir, `${baseName}.xml.zst.sgn`);
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
     // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
-    cleanupFiles([zstPath, signedXmlZstPath, sigPath]);
+    cleanupFiles([zstPath, zstSgnPath, signedXmlZstPath, sigPath]);
 
     runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
 
+    // CryptoArm (396b0ea): attached CAdES-T, DER, без --detached.
+    // cryptcp-эквивалент — как в nbkiService, но с -attached вместо -detach.
     runCommand(config.cryptcpBin, [
       '-signf',
-      '-attached',
-      '-strict',
       '-cadest',
-      '-cadestsa',
-      config.tspUrl,
+      '-attached',
+      '-der',
       '-thumbprint',
       config.signCert,
+      '-cadesTSA',
+      config.tspUrl,
       zstPath,
     ], workDir);
 
-    if (!fs.existsSync(signedXmlZstPath)) {
-      throw new Error(`cryptcp не создал файл подписи: ${signedXmlZstPath}`);
+    const signedOutputPath = [zstSgnPath, signedXmlZstPath].find((file) => fs.existsSync(file));
+    if (!signedOutputPath) {
+      throw new Error(
+        `cryptcp не создал файл подписи: ожидался ${zstSgnPath} или ${signedXmlZstPath}`
+      );
     }
 
-    fs.renameSync(signedXmlZstPath, sigPath);
+    fs.renameSync(signedOutputPath, sigPath);
     cleanupFiles([zstPath]);
 
     return { sigPath, outputFilename: path.basename(sigPath) };
