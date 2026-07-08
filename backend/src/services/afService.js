@@ -359,10 +359,12 @@ class AfService {
 
     // CryptoArm (396b0ea): attached CAdES-T, DER, без --detached.
     // cryptcp-эквивалент — как в nbkiService, но с -attached вместо -detach.
+    // -strict нужен, чтобы избежать двойной подписи и получить чистый DER.
     runCommand(config.cryptcpBin, [
       '-signf',
       '-cadest',
       '-attached',
+      '-strict',
       '-der',
       '-thumbprint',
       config.signCert,

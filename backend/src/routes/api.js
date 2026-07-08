@@ -378,7 +378,8 @@ router.post('/journal/refresh', async (req, res, next) => {
       });
     }
 
-    const uploadedFilename = `${documentBaseName}.zip.enc`;
+    const journal = journalService.getDocumentSnapshot(documentBaseName, match.year);
+    const uploadedFilename = journal.uploadedFilename;
     fileStorage.saveLastUploadedFile(uploadedFilename);
     submissionStorage.activateDocument({ documentBaseName, outputFilename: uploadedFilename });
     submissionStorage.resetTickets();
@@ -470,7 +471,7 @@ router.get('/config', (_req, res) => {
   const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
   const exampleEncPath = lastFile
     ? path.join(config.dataDir, 'uploads', lastFile)
-    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.enc');
+    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.p7m');
 
   res.json({
     success: true,
@@ -803,7 +804,7 @@ router.get('/af/config', (_req, res) => {
   );
   const exampleSigPath = lastFile
     ? path.join(config.afDataDir, 'uploads', lastFile)
-    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.sig');
+    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.p7m');
 
   res.json({
     success: true,
@@ -821,7 +822,7 @@ router.get('/af/config', (_req, res) => {
       cert: config.nbkiCurlCprocspCert || null,
       exampleCommand: lastFile
         ? afService.formatUploadCommand(exampleSigPath, lastFile)
-        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.sig'),
+        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.p7m'),
       lastUploadedFile: lastFile,
     },
   });

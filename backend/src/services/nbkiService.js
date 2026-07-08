@@ -211,8 +211,10 @@ function runCurlCprocspDownload(url, outputPath) {
 }
 
 function getDecryptedFilename(filename) {
-  if (filename.toLowerCase().endsWith('.enc')) {
-    return filename.slice(0, -4);
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.enc')) return filename.slice(0, -4);
+  if (lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s')) {
+    return filename.slice(0, filename.lastIndexOf('.'));
   }
   return filename;
 }
@@ -242,7 +244,9 @@ function prepareTicketDownload(rawPath, rawFilename, ticketNumber = null) {
     throw new Error(`Файл не найден: ${rawPathResolved}`);
   }
 
-  if (!rawFilename.toLowerCase().endsWith('.enc')) {
+  const lower = rawFilename.toLowerCase();
+  const isEncrypted = lower.endsWith('.enc') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s');
+  if (!isEncrypted) {
     const buffer = fs.readFileSync(rawPathResolved);
     return {
       buffer,
@@ -576,7 +580,7 @@ class NbkiService {
 
       const state = submissionStorage.getState();
       const documentBaseName =
-        state?.documentBaseName || uploadedFilename.replace(/\.zip\.enc$/i, '');
+        state?.documentBaseName || uploadedFilename.replace(/\.zip\.(enc|p7m)$/i, '');
       if (documentBaseName) {
         journalService.saveTicketZip(documentBaseName, ticketNumber, prepared.buffer);
       }
@@ -682,15 +686,16 @@ class NbkiService {
     return formatCurlCprocspUploadCommand(url, encPath);
   }
 
-  async refreshJournalTickets(documentBaseName, year) {
-    const uploadedFilename = `${documentBaseName}.zip.enc`;
+  async refreshJournalTickets(documentBaseName, year, uploadedFilename = null) {
+    const filename =
+      uploadedFilename || journalService.getDocumentSnapshot(documentBaseName, year).uploadedFilename;
     const [result1, result2] = await Promise.all([
-      this.fetchTicket(uploadedFilename, 1),
-      this.fetchTicket(uploadedFilename, 2),
+      this.fetchTicket(filename, 1),
+      this.fetchTicket(filename, 2),
     ]);
 
     return {
-      uploadedFilename,
+      uploadedFilename: filename,
       results: {
         1: result1,
         2: result2,
