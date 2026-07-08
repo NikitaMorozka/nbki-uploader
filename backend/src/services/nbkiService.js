@@ -314,31 +314,38 @@ class NbkiService {
     const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
     const p7mPath = path.join(workDir, `${baseName}.zip.p7m`);
     const zipP7sPath = path.join(workDir, `${baseName}.zip.p7s`);
-    const encPath = path.join(workDir, `${baseName}.zip.enc`);
+    const encPath = path.join(workDir, `${baseName}.zip.p7m`); // final expected name per script
 
+    // cleanup old artifacts
     cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, encPath]);
 
+    // Step 1: sign (detached) — include chain with -cert as in the shell script
     runCommand(config.cryptcpBin, [
       '-signf',
-      '-cadest',
       '-detach',
       '-der',
+      '-cert',
       '-thumbprint',
       config.signCert,
-      '-cadesTSA',
-      config.tspUrl,
       xmlPathResolved,
     ], workDir);
     logCryptoProDirectoryContents(workDir, 'после cryptcp -signf');
 
-    moveCryptoProOutput(
-      [xmlSgnPath, sigPath, xmlSigPath, xmlP7sPath],
+    // Normalize signature outputs
+    moveCryptoProOutput([
+      xmlSgnPath,
       sigPath,
-      `cryptcp не создал файл подписи: ожидался ${xmlSgnPath} или ${sigPath}`
+      xmlSigPath,
+      xmlP7sPath,
+    ],
+    sigPath,
+    `cryptcp не создал файл подписи: ожидался ${xmlSgnPath} или ${sigPath}`
     );
 
+    // Step 2: create zip
     runCommand(config.zipCommand, ['-j', zipPath, xmlPathResolved, sigPath], workDir);
 
+    // Step 3: encrypt the zip
     runCommand(config.cryptcpBin, [
       '-encrf',
       '-der',
@@ -348,12 +355,25 @@ class NbkiService {
     ], workDir);
     logCryptoProDirectoryContents(workDir, 'после cryptcp -encrf');
 
-    moveCryptoProOutput(
-      [encPath, p7ePath, p7mPath, zipP7sPath],
-      encPath,
-      `cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${encPath}`
-    );
+    // Normalize encrypted output to .zip.p7m (prefer p7m)
+    const encSource = firstExistingFile([p7mPath, p7ePath, zipP7sPath]);
+    if (!encSource) {
+      logCryptoProDirectoryContents(workDir, 'не найден зашифрованный файл после cryptcp -encrf');
+      throw new Error(`cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${p7mPath}`);
+    }
+    if (encSource !== encPath) {
+      cleanupFiles([encPath]);
+      fs.renameSync(encSource, encPath);
+    }
 
+    // Step 4: write history file (per script behavior)
+    try {
+      fs.writeFileSync(path.join(workDir, 'history.txt'), path.basename(encPath), { encoding: 'utf8' });
+    } catch (err) {
+      logger.warn('Не удалось записать history.txt', { workDir, error: err.message });
+    }
+
+    // cleanup temporary signature only; keep zip until journal saves it
     cleanupFiles([sigPath]);
 
     return { sigPath, zipPath, encPath };
