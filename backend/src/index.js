@@ -21,11 +21,11 @@ app.listen(config.port, '0.0.0.0', () => {
   // Certificate validation at startup
   const certWarnings = [];
   
-  if (!config.signCert || config.signCert.length !== 40) {
-    certWarnings.push(`⚠️  SIGN_CERT invalid length: ${config.signCert?.length || 0} (expected 40)`);
+  if (!config.signCert || !/^[0-9A-F]+$/i.test(config.signCert)) {
+    certWarnings.push(`⚠️  SIGN_CERT invalid certificate id: "${config.signCert || ''}"`);
   }
-  if (!config.encryptCert || config.encryptCert.length !== 40) {
-    certWarnings.push(`⚠️  ENCRYPT_CERT invalid length: ${config.encryptCert?.length || 0} (expected 40)`);
+  if (!config.encryptCert || !/^[0-9A-F]+$/i.test(config.encryptCert)) {
+    certWarnings.push(`⚠️  ENCRYPT_CERT invalid certificate id: "${config.encryptCert || ''}"`);
   }
   
   if (certWarnings.length > 0) {

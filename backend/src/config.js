@@ -88,13 +88,11 @@ function resolveCertificateThumbprint(value) {
 function normalizeThumbprint(value, fallback) {
   const normalized = sanitizeEnvValue(value, fallback);
   if (!normalized) return normalized;
-  
-  // Remove all whitespace and special characters, keep only hex digits
+
   const hexOnly = normalized.replace(/\s+/g, '').replace(/[^0-9A-Fa-f]/g, '');
-  
-  // Validate that we got a reasonable thumbprint or serial (40 chars for SHA-1 or serial hex)
-  if (hexOnly.length !== 40) {
-    console.warn(`⚠️ Certificate thumbprint length is ${hexOnly.length}, expected 40 (SHA-1). Value: "${normalized}". Using fallback.`);
+
+  if (!hexOnly) {
+    console.warn(`⚠️ Certificate id is empty after normalization. Value: "${normalized}". Using fallback.`);
     return fallback;
   }
 

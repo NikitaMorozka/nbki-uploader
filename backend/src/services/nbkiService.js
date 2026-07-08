@@ -73,6 +73,37 @@ function cleanupFiles(files) {
   }
 }
 
+function firstExistingFile(files) {
+  return files.find((file) => file && fs.existsSync(file)) || null;
+}
+
+function listDirectoryFiles(dir) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (err) {
+    logger.warn('Не удалось прочитать содержимое директории', { dir, error: err.message });
+    return [];
+  }
+}
+
+function logCryptoProDirectoryContents(workDir, message) {
+  const files = listDirectoryFiles(workDir);
+  logger.info('CryptoPro: содержимое рабочей директории', { message, workDir, files });
+}
+
+function moveCryptoProOutput(candidates, targetPath, errorMessage) {
+  const sourcePath = firstExistingFile(candidates);
+  if (!sourcePath) {
+    logCryptoProDirectoryContents(path.dirname(targetPath), 'не найдено ожидаемого выхода cryptcp');
+    throw new Error(errorMessage);
+  }
+  if (sourcePath !== targetPath) {
+    cleanupFiles([targetPath]);
+    fs.renameSync(sourcePath, targetPath);
+  }
+  return targetPath;
+}
+
 function appendCurlCprocspTlsArgs(args) {
   if (config.nbkiCurlCprocspInsecure) {
     args.push('--insecure');
@@ -277,11 +308,15 @@ class NbkiService {
     const baseName = path.basename(originalName, path.extname(originalName));
     const sigPath = path.join(workDir, `${baseName}.xml.sig`);
     const xmlSgnPath = path.join(workDir, `${baseName}.xml.sgn`);
+    const xmlSigPath = path.join(workDir, `${baseName}.xml.SIG`);
+    const xmlP7sPath = path.join(workDir, `${baseName}.xml.p7s`);
     const zipPath = path.join(workDir, `${baseName}.zip`);
     const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
+    const p7mPath = path.join(workDir, `${baseName}.zip.p7m`);
+    const zipP7sPath = path.join(workDir, `${baseName}.zip.p7s`);
     const encPath = path.join(workDir, `${baseName}.zip.enc`);
 
-    cleanupFiles([sigPath, xmlSgnPath, zipPath, p7ePath, encPath]);
+    cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, encPath]);
 
     runCommand(config.cryptcpBin, [
       '-signf',
@@ -294,11 +329,13 @@ class NbkiService {
       config.tspUrl,
       xmlPathResolved,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -signf');
 
-    if (!fs.existsSync(xmlSgnPath)) {
-      throw new Error(`cryptcp не создал файл подписи: ${xmlSgnPath}`);
-    }
-    fs.renameSync(xmlSgnPath, sigPath);
+    moveCryptoProOutput(
+      [xmlSgnPath, sigPath, xmlSigPath, xmlP7sPath],
+      sigPath,
+      `cryptcp не создал файл подписи: ожидался ${xmlSgnPath} или ${sigPath}`
+    );
 
     runCommand(config.zipCommand, ['-j', zipPath, xmlPathResolved, sigPath], workDir);
 
@@ -309,13 +346,15 @@ class NbkiService {
       config.encryptCert,
       zipPath,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -encrf');
 
-    if (!fs.existsSync(p7ePath)) {
-      throw new Error(`cryptcp не создал зашифрованный файл: ${p7ePath}`);
-    }
-    fs.renameSync(p7ePath, encPath);
+    moveCryptoProOutput(
+      [encPath, p7ePath, p7mPath, zipP7sPath],
+      encPath,
+      `cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${encPath}`
+    );
 
-    cleanupFiles([sigPath, zipPath]);
+    cleanupFiles([sigPath]);
 
     return { sigPath, zipPath, encPath };
   }

@@ -75,6 +75,37 @@ function cleanupFiles(files) {
   }
 }
 
+function firstExistingFile(files) {
+  return files.find((file) => file && fs.existsSync(file)) || null;
+}
+
+function listDirectoryFiles(dir) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (err) {
+    logger.warn('AF: не удалось прочитать содержимое директории', { dir, error: err.message });
+    return [];
+  }
+}
+
+function logCryptoProDirectoryContents(workDir, message) {
+  const files = listDirectoryFiles(workDir);
+  logger.info('AF: содержимое рабочей директории CryptoPro', { message, workDir, files });
+}
+
+function moveCryptoProOutput(candidates, targetPath, errorMessage) {
+  const sourcePath = firstExistingFile(candidates);
+  if (!sourcePath) {
+    logCryptoProDirectoryContents(path.dirname(targetPath), 'не найдено ожидаемого выхода cryptcp');
+    throw new Error(errorMessage);
+  }
+  if (sourcePath !== targetPath) {
+    cleanupFiles([targetPath]);
+    fs.renameSync(sourcePath, targetPath);
+  }
+  return targetPath;
+}
+
 function appendCurlCprocspTlsArgs(args) {
   if (config.nbkiCurlCprocspInsecure) {
     args.push('--insecure');
@@ -317,10 +348,12 @@ class AfService {
     const zstPath = path.join(workDir, `${baseName}.xml.zst`);
     const zstSgnPath = path.join(workDir, `${baseName}.xml.zst.sgn`);
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
+    const signedXmlZstUpperPath = path.join(workDir, `${baseName}.xml.zst.SIG`);
+    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.p7s`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
     // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
-    cleanupFiles([zstPath, zstSgnPath, signedXmlZstPath, sigPath]);
+    cleanupFiles([zstPath, zstSgnPath, signedXmlZstPath, signedXmlZstUpperPath, zstP7sPath, sigPath]);
 
     runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
 
@@ -337,15 +370,13 @@ class AfService {
       config.tspUrl,
       zstPath,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -signf (AF)');
 
-    const signedOutputPath = [zstSgnPath, signedXmlZstPath].find((file) => fs.existsSync(file));
-    if (!signedOutputPath) {
-      throw new Error(
-        `cryptcp не создал файл подписи: ожидался ${zstSgnPath} или ${signedXmlZstPath}`
-      );
-    }
-
-    fs.renameSync(signedOutputPath, sigPath);
+    moveCryptoProOutput(
+      [zstSgnPath, signedXmlZstPath, signedXmlZstUpperPath, zstP7sPath, sigPath],
+      sigPath,
+      `cryptcp не создал файл подписи: ожидался ${zstSgnPath} или ${signedXmlZstPath}`
+    );
     cleanupFiles([zstPath]);
 
     return { sigPath, outputFilename: path.basename(sigPath) };
