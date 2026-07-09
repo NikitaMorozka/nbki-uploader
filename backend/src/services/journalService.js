@@ -60,17 +60,25 @@ class JournalService {
     if (!fs.existsSync(journalRoot)) return [];
 
     const matches = [];
-    for (const year of fs.readdirSync(journalRoot)) {
-      const yearDir = path.join(journalRoot, year);
-      if (!fs.statSync(yearDir).isDirectory()) continue;
+    try {
+      for (const year of fs.readdirSync(journalRoot)) {
+        const yearDir = path.join(journalRoot, year);
+        if (!fs.existsSync(yearDir) || !fs.statSync(yearDir).isDirectory()) continue;
 
-      for (const name of fs.readdirSync(yearDir)) {
-        const docDir = path.join(yearDir, name);
-        if (!fs.statSync(docDir).isDirectory()) continue;
-        if (name.includes(q) || name === q) {
-          matches.push({ documentBaseName: name, year, dir: docDir });
+        try {
+          for (const name of fs.readdirSync(yearDir)) {
+            const docDir = path.join(yearDir, name);
+            if (!fs.existsSync(docDir) || !fs.statSync(docDir).isDirectory()) continue;
+            if (name.includes(q) || name === q) {
+              matches.push({ documentBaseName: name, year, dir: docDir });
+            }
+          }
+        } catch {
+          // ignore unreadable year directory
         }
       }
+    } catch {
+      return [];
     }
 
     return matches.sort((a, b) => {

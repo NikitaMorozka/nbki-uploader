@@ -3,8 +3,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 require('dotenv').config();
 
-const repoRoot = path.resolve(__dirname, '..', '..');
-const storageRoot = path.resolve(repoRoot, '..', 'data-nbki');
+const backendRoot = path.resolve(__dirname, '..');
 
 function sanitizeEnvValue(value, fallback) {
   if (!value || !String(value).trim()) return fallback;
@@ -115,19 +114,23 @@ function parseListEnv(value, fallback) {
 function resolveStoragePath(value, fallback) {
   const sanitized = sanitizeEnvValue(value, fallback);
   if (!sanitized) return fallback;
-  return path.isAbsolute(sanitized) ? sanitized : path.resolve(repoRoot, sanitized);
+  return path.isAbsolute(sanitized) ? sanitized : path.resolve(backendRoot, sanitized);
 }
 
-const defaultDataDir = '../data-nbki/data';
-const defaultAfDataDir = '../data-nbki/af';
-const defaultAfWatchDir = '../data-nbki/share';
+const defaultDataDir = '/opt/data-nbki/data';
+const defaultAfDataDir = '/opt/data-nbki/data-af';
+const defaultAfWatchDir = '/opt/data-nbki/share';
 
-const resolvedDefaultDataDir = resolveStoragePath(null, defaultDataDir);
-const resolvedDefaultAfDataDir = resolveStoragePath(null, defaultAfDataDir);
-const resolvedDefaultAfWatchDir = resolveStoragePath(null, defaultAfWatchDir);
+const resolvedDefaultDataDir = resolveStoragePath(process.env.DATA_DIR, defaultDataDir);
+const resolvedDefaultAfDataDir = resolveStoragePath(process.env.AF_DATA_DIR, defaultAfDataDir);
+const resolvedDefaultAfWatchDir = resolveStoragePath(process.env.AF_WATCH_DIR, defaultAfWatchDir);
 
-for (const dirPath of [storageRoot, resolvedDefaultDataDir, resolvedDefaultAfDataDir, resolvedDefaultAfWatchDir]) {
-  fs.mkdirSync(dirPath, { recursive: true });
+for (const dirPath of [resolvedDefaultDataDir, resolvedDefaultAfDataDir, resolvedDefaultAfWatchDir]) {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+  } catch (err) {
+    console.warn(`⚠️ Не удалось создать директорию хранения: ${dirPath}`, err.message);
+  }
 }
 
 const config = {
