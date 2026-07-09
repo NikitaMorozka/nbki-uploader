@@ -1,5 +1,10 @@
+const fs = require('fs');
+const path = require('path');
 const { spawnSync } = require('child_process');
 require('dotenv').config();
+
+const repoRoot = path.resolve(__dirname, '..', '..');
+const storageRoot = path.resolve(repoRoot, '..', 'data-nbki');
 
 function sanitizeEnvValue(value, fallback) {
   if (!value || !String(value).trim()) return fallback;
@@ -107,6 +112,24 @@ function parseListEnv(value, fallback) {
     .filter(Boolean);
 }
 
+function resolveStoragePath(value, fallback) {
+  const sanitized = sanitizeEnvValue(value, fallback);
+  if (!sanitized) return fallback;
+  return path.isAbsolute(sanitized) ? sanitized : path.resolve(repoRoot, sanitized);
+}
+
+const defaultDataDir = '../data-nbki/data';
+const defaultAfDataDir = '../data-nbki/af';
+const defaultAfWatchDir = '../data-nbki/share';
+
+const resolvedDefaultDataDir = resolveStoragePath(null, defaultDataDir);
+const resolvedDefaultAfDataDir = resolveStoragePath(null, defaultAfDataDir);
+const resolvedDefaultAfWatchDir = resolveStoragePath(null, defaultAfWatchDir);
+
+for (const dirPath of [storageRoot, resolvedDefaultDataDir, resolvedDefaultAfDataDir, resolvedDefaultAfWatchDir]) {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
 const config = {
   port: parseInt(process.env.PORT || '3001', 10),
   nbkiBaseUrl: sanitizeEnvValue(process.env.NBKI_BASE_URL, 'https://reports.demo.nbki.ru'),
@@ -129,7 +152,7 @@ const config = {
   ticket1PollIntervalMs: parseInt(process.env.TICKET1_POLL_INTERVAL_MS || '60000', 10),
   ticket2PollIntervalMs: parseInt(process.env.TICKET2_POLL_INTERVAL_MS || '300000', 10),
   maxFileSizeMb: parseInt(process.env.MAX_FILE_SIZE_MB || '50', 10),
-  dataDir: process.env.DATA_DIR || './data',
+  dataDir: resolveStoragePath(process.env.DATA_DIR, defaultDataDir),
   lastUploadedFileName: process.env.LAST_UPLOADED_FILE || 'last-uploaded-file.txt',
   requestTimeoutMs: parseInt(process.env.REQUEST_TIMEOUT_MS || '120000', 10),
   uploadTimeoutMs: parseInt(process.env.UPLOAD_TIMEOUT_MS || '600000', 10),
@@ -140,14 +163,14 @@ const config = {
   tspUrl: sanitizeEnvValue(process.env.TSP_URL, 'http://qs.cryptopro.ru/tsp/tsp.srf'),
   zipCommand: sanitizeEnvValue(process.env.ZIP_COMMAND, 'zip'),
   zstdCommand: sanitizeEnvValue(process.env.ZSTD_COMMAND, 'zstd'),
-  afDataDir: process.env.AF_DATA_DIR || './data-af',
+  afDataDir: resolveStoragePath(process.env.AF_DATA_DIR, defaultAfDataDir),
   afLastUploadedFileName: sanitizeEnvValue(process.env.AF_LAST_UPLOADED_FILE, 'af-last-uploaded-file.txt'),
   afBaseUrl: sanitizeEnvValue(process.env.AF_BASE_URL, 'https://reports.test-alfa.nbki.ru'),
   afUploadPath: sanitizeEnvValue(process.env.AF_UPLOAD_PATH, '/af/v1/file'),
   afTicketBaseUrls: parseListEnv(process.env.AF_TICKET_BASE_URLS, [
     'https://reports.test-alfa.nbki.ru',
   ]),
-  afWatchDir: sanitizeEnvValue(process.env.AF_WATCH_DIR, './data-af/watch'),
+  afWatchDir: resolveStoragePath(process.env.AF_WATCH_DIR, defaultAfWatchDir),
   afWatchIntervalMs: parseInt(process.env.AF_WATCH_INTERVAL_MS || '60000', 10),
   afWatchMaxConcurrentJobs: parseInt(process.env.AF_WATCH_MAX_CONCURRENT_JOBS || '3', 10),
   afWatchStableDelayMs: parseInt(process.env.AF_WATCH_STABLE_DELAY_MS || '5000', 10),
