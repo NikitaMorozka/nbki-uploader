@@ -147,6 +147,10 @@ const config = {
   afTicketBaseUrls: parseListEnv(process.env.AF_TICKET_BASE_URLS, [
     'https://reports.test-alfa.nbki.ru',
   ]),
+  afWatchDir: sanitizeEnvValue(process.env.AF_WATCH_DIR, './data-af/watch'),
+  afWatchIntervalMs: parseInt(process.env.AF_WATCH_INTERVAL_MS || '60000', 10),
+  afWatchMaxConcurrentJobs: parseInt(process.env.AF_WATCH_MAX_CONCURRENT_JOBS || '3', 10),
+  afWatchStableDelayMs: parseInt(process.env.AF_WATCH_STABLE_DELAY_MS || '5000', 10),
 };
 
 module.exports = config;

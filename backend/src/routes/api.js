@@ -10,6 +10,8 @@ const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
 const afService = require('../services/afService');
 const afSubmissionStorage = require('../services/afSubmissionStorage');
+const afWatchService = require('../services/afWatchService');
+const afJournalService = require('../services/afJournalService');
 const journalService = require('../services/journalService');
 const { buildTicketPollTargets } = require('../utils/filename');
 const { buildAfTicketPollTargets } = require('../utils/afFilename');
@@ -492,6 +494,50 @@ router.get('/config', (_req, res) => {
       lastUploadedFile: lastFile,
     },
   });
+});
+
+router.get('/af/watch/status', (_req, res) => {
+  res.json({
+    success: true,
+    status: afWatchService.getStatus(),
+  });
+});
+
+router.get('/af/history', (req, res) => {
+  try {
+    const period = String(req.query.period || '24h').trim();
+    const periods = {
+      '30m': 30 * 60 * 1000,
+      '2h': 2 * 60 * 60 * 1000,
+      '24h': 24 * 60 * 60 * 1000,
+    };
+    const periodMs = periods[period] || periods['24h'];
+    const documents = afJournalService.getRecentDocuments(periodMs);
+    res.json({ success: true, period, count: documents.length, documents });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/af/journal/download', (req, res, next) => {
+  try {
+    const documentBaseName = String(req.query.documentBaseName || '').trim();
+    const year = String(req.query.year || new Date().getFullYear());
+    if (!documentBaseName) {
+      return res.status(400).json({ success: false, message: 'Укажите documentBaseName' });
+    }
+    const archive = afJournalService.createDocumentArchive(documentBaseName, year);
+    res.json({
+      success: true,
+      documentBaseName,
+      year,
+      downloadFilename: archive.downloadFilename,
+      contentType: 'application/zip',
+      fileData: archive.buffer.toString('base64'),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ===== AF Page — отправка информации о мошенничестве =====

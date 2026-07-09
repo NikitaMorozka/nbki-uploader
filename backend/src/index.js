@@ -4,6 +4,7 @@ const config = require('./config');
 const logger = require('./logger');
 const apiRoutes = require('./routes/api');
 const errorHandler = require('./middleware/errorHandler');
+const afWatchService = require('./services/afWatchService');
 
 const app = express();
 
@@ -38,4 +39,5 @@ app.listen(config.port, '0.0.0.0', () => {
     signCertLength: config.signCert?.length,
     encryptCertLength: config.encryptCert?.length,
   });
+  afWatchService.start();
 });

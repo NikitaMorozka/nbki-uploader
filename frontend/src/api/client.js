@@ -235,4 +235,21 @@ export async function searchAfJournal(query) {
   return data;
 }
 
+export async function getAfWatchStatus() {
+  const { data } = await api.get('/af/watch/status');
+  return data;
+}
+
+export async function getAfHistory(period = '24h') {
+  const { data } = await api.get('/af/history', { params: { period } });
+  return data;
+}
+
+export async function downloadAfJournal(documentBaseName, year) {
+  const { data } = await api.get('/af/journal/download', {
+    params: { documentBaseName, year },
+  });
+  return data;
+}
+
 export default api;

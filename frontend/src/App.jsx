@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Container, Box, Typography, Tabs, Tab } from '@mui/material';
 import MainPage from './components/MainPage';
 import FraudPage from './components/FraudPage';
+import AfHistoryPage from './components/AfHistoryPage';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState('main');
@@ -38,6 +39,7 @@ export default function App() {
             >
               <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
               <Tab value="fraud" label="Отправка информации о мошенничестве" />
+              <Tab value="af-history" label="История AF" />
             </Tabs>
           </Box>
         </Container>
@@ -49,6 +51,9 @@ export default function App() {
         </Box>
         <Box sx={{ display: currentPage === 'fraud' ? 'block' : 'none' }}>
           <FraudPage active={currentPage === 'fraud'} />
+        </Box>
+        <Box sx={{ display: currentPage === 'af-history' ? 'block' : 'none' }}>
+          <AfHistoryPage />
         </Box>
       </Container>
     </Box>
