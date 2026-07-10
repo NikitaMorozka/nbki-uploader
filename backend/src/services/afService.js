@@ -133,6 +133,7 @@ function createAfCurlCprocspBinaryUploadArgs(url, filePath) {
   args.push('-X', 'POST');
   args.push('-H', 'Content-Type: application/octet-stream');
   args.push('-H', `Content-Length: ${fileSize}`);
+  args.push('-w', '\nHTTP_CODE:%{http_code}');
   args.push('--data-binary', `@${filePath}`);
   args.push('--silent', '--show-error');
   args.push(url);
@@ -222,7 +223,7 @@ function runCurlCprocspBinaryUpload(url, filePath) {
 
   const args = createAfCurlCprocspBinaryUploadArgs(url, filePath);
   const shellCommand = formatAfCurlCprocspUploadCommand(url, filePath);
-  logger.info('AF: curl-cprocsp (отправка)', { command: config.nbkiCurlCprocspCommand, shellCommand });
+  logger.info('AF: curl-cprocsp upload starting', { url, filePath, command: config.nbkiCurlCprocspCommand });
 
   const result = spawnSync(config.nbkiCurlCprocspCommand, args, {
     encoding: 'utf8',
@@ -230,18 +231,32 @@ function runCurlCprocspBinaryUpload(url, filePath) {
     timeout: config.uploadTimeoutMs,
   });
 
+  const stderr = String(result.stderr || '').trim();
+  const stdout = String(result.stdout || '').trim();
+  const httpCode = parseCurlHttpCode(stdout);
+  const body = stdout.replace(/\nHTTP_CODE:\d+\s*$/, '');
+
   if (result.error) {
+    logger.error('AF: curl-cprocsp execution failed', { error: result.error.message, stderr, stdout, url });
     throw new Error(`curl-cprocsp не выполнен: ${result.error.message}`);
   }
+
   if (result.status !== 0) {
-    const stderr = String(result.stderr || '').trim();
-    const stdout = String(result.stdout || '').trim();
+    logger.error('AF: curl-cprocsp exited with error', { exitCode: result.status, httpCode, stderr, stdout, url, filePath });
     throw new Error(
-      `curl-cprocsp завершился с кодом ${result.status}. ${stderr || stdout}`
+      `curl-cprocsp завершился с кодом ${result.status}${httpCode ? ` (HTTP ${httpCode})` : ''}. ${stderr || stdout}`
     );
   }
 
-  return String(result.stdout || '').trim();
+  logger.info('AF: curl-cprocsp upload result', { httpCode, url, filePath, success: httpCode === 200, body: body.slice(0, 200) });
+
+  if (httpCode !== 200) {
+    const errorMsg = `Ошибка отправки AF: HTTP ${httpCode}${body ? '. ' + body.slice(0, 200) : ''}`;
+    logger.error('AF: upload returned non-200 status', { httpCode, body: body.slice(0, 500), url });
+    throw new Error(errorMsg);
+  }
+
+  return body;
 }
 
 function getPossibleExtractedNames(sigPath) {
@@ -349,7 +364,7 @@ class AfService {
     const zstSgnPath = path.join(workDir, `${baseName}.xml.zst.sgn`);
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const signedXmlZstUpperPath = path.join(workDir, `${baseName}.xml.zst.SIG`);
-    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.p7s`);
+    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
     // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
@@ -388,15 +403,20 @@ class AfService {
     const url = `${config.afBaseUrl.replace(/\/$/, '')}${config.afUploadPath}/${outputFilename}`;
 
     if (config.useNbkiCurlCprocsp) {
-      const stdout = runCurlCprocspBinaryUpload(url, sigPath);
-      return {
-        status: 200,
-        statusText: 'OK',
-        body: stdout,
-        success: true,
-        headers: {},
-        uploadUrl: url,
-      };
+      try {
+        const body = runCurlCprocspBinaryUpload(url, sigPath);
+        return {
+          status: 200,
+          statusText: 'OK',
+          body,
+          success: true,
+          headers: {},
+          uploadUrl: url,
+        };
+      } catch (err) {
+        logger.error('AF: curl-cprocsp upload failed', { error: err.message, url, filePath: sigPath });
+        throw err;
+      }
     }
 
     const fileBuffer = fs.readFileSync(sigPath);

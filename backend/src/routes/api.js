@@ -309,7 +309,7 @@ router.get('/af/search', (req, res) => {
     return res.status(400).json({ success: false, message: 'Укажите номер или имя XML' });
   }
 
-  const q = query.replace(/\.(xml|zst|zst.sig|zst.sig)$/i, '');
+  const q = query.replace(/\.(xml|zst(\.(sig|p7m|p7s))?)$/i, '');
   const journalRoot = path.join(config.afDataDir, 'journal');
   if (!fs.existsSync(journalRoot)) {
     return res.json({ success: true, query, count: 0, documents: [] });
@@ -473,7 +473,7 @@ router.get('/config', (_req, res) => {
   const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
   const exampleEncPath = lastFile
     ? path.join(config.dataDir, 'uploads', lastFile)
-    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.p7m');
+    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.sig');
 
   res.json({
     success: true,
@@ -850,7 +850,7 @@ router.get('/af/config', (_req, res) => {
   );
   const exampleSigPath = lastFile
     ? path.join(config.afDataDir, 'uploads', lastFile)
-    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.p7m');
+    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.sig');
 
   res.json({
     success: true,
@@ -868,7 +868,7 @@ router.get('/af/config', (_req, res) => {
       cert: config.nbkiCurlCprocspCert || null,
       exampleCommand: lastFile
         ? afService.formatUploadCommand(exampleSigPath, lastFile)
-        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.p7m'),
+        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.sig'),
       lastUploadedFile: lastFile,
     },
   });

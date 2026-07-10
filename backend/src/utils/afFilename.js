@@ -2,17 +2,19 @@
  * Формирование имён и URL для отправки AF (антифрод / мошенничество).
  *
  * Пример:
- *   uploaded: 9N01BB000001_20260616_130605_AF.zst.p7m
+ *   uploaded: 9N01BB000001_20260616_130605_AF.zst.sig
  *   ticket 1:  9N01BB000001_20260616_130605_AF_TICKET1.ZST.SIG
  */
 
 function getAfDocumentBaseName(uploadedFilename) {
   const lower = uploadedFilename.toLowerCase();
+  if (lower.endsWith('.zst.sig') || lower.endsWith('.zst.p7s')) {
+    const ext = lower.endsWith('.zst.sig') ? '.zst.sig' : '.zst.p7s';
+    return uploadedFilename.slice(0, -ext.length);
+  }
+  // Backward compatibility: also accept old .zst.p7m format
   if (lower.endsWith('.zst.p7m')) {
     return uploadedFilename.slice(0, -'.zst.p7m'.length);
-  }
-  if (lower.endsWith('.zst.sig')) {
-    return uploadedFilename.slice(0, -'.zst.sig'.length);
   }
   const lastDot = uploadedFilename.lastIndexOf('.');
   if (lastDot === -1) {
@@ -22,7 +24,7 @@ function getAfDocumentBaseName(uploadedFilename) {
 }
 
 function buildAfUploadFilename(documentBaseName) {
-  return `${documentBaseName}.zst.p7m`;
+  return `${documentBaseName}.zst.sig`;
 }
 
 function buildAfTicketFilename(documentBaseName, ticketNumber) {

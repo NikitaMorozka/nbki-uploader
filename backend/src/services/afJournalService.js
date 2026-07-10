@@ -16,7 +16,8 @@ class AfJournalService {
   }
 
   getPossibleUploadFilenames(documentBaseName) {
-    return [`${documentBaseName}.zst.p7m`, `${documentBaseName}.zst.sig`];
+    // Prefer new .zst.sig format, support old formats for backward compatibility
+    return [`${documentBaseName}.zst.sig`, `${documentBaseName}.zst.p7s`, `${documentBaseName}.zst.p7m`];
   }
 
   findExistingUploadFilename(documentBaseName, year) {
@@ -34,7 +35,7 @@ class AfJournalService {
     const dir = this.getDocumentDir(documentBaseName, year);
     const exists = fs.existsSync(dir) && fs.statSync(dir).isDirectory();
 
-    const uploadFilename = this.findExistingUploadFilename(documentBaseName, year) || `${documentBaseName}.zst.p7m`;
+    const uploadFilename = this.findExistingUploadFilename(documentBaseName, year) || `${documentBaseName}.zst.sig`;
     const uploadPath = path.join(dir, uploadFilename);
     const uploadExists = fs.existsSync(uploadPath);
     const uploadStat = uploadExists ? fs.statSync(uploadPath) : null;

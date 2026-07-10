@@ -262,6 +262,7 @@ class SubmissionStorageService {
     const lowerRaw = rawFilename.toLowerCase();
     const isEncrypted =
       lowerRaw.endsWith('.enc') ||
+      lowerRaw.endsWith('.sig') ||
       lowerRaw.endsWith('.p7m') ||
       lowerRaw.endsWith('.p7e') ||
       lowerRaw.endsWith('.p7s');

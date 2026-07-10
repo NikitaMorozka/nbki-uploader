@@ -213,7 +213,7 @@ function runCurlCprocspDownload(url, outputPath) {
 function getDecryptedFilename(filename) {
   const lower = filename.toLowerCase();
   if (lower.endsWith('.enc')) return filename.slice(0, -4);
-  if (lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s')) {
+  if (lower.endsWith('.sig') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s')) {
     return filename.slice(0, filename.lastIndexOf('.'));
   }
   return filename;
@@ -245,7 +245,7 @@ function prepareTicketDownload(rawPath, rawFilename, ticketNumber = null) {
   }
 
   const lower = rawFilename.toLowerCase();
-  const isEncrypted = lower.endsWith('.enc') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s');
+  const isEncrypted = lower.endsWith('.enc') || lower.endsWith('.sig') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s');
   if (!isEncrypted) {
     const buffer = fs.readFileSync(rawPathResolved);
     return {
@@ -318,7 +318,7 @@ class NbkiService {
     const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
     const p7mPath = path.join(workDir, `${baseName}.zip.p7m`);
     const zipP7sPath = path.join(workDir, `${baseName}.zip.p7s`);
-    const encPath = path.join(workDir, `${baseName}.zip.p7m`); // final expected name per script
+    const encPath = path.join(workDir, `${baseName}.zip.sig`); // final expected name - use .sig format
 
     // cleanup old artifacts
     cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, encPath]);
@@ -359,8 +359,8 @@ class NbkiService {
     ], workDir);
     logCryptoProDirectoryContents(workDir, 'после cryptcp -encrf');
 
-    // Normalize encrypted output to .zip.p7m (prefer p7m)
-    const encSource = firstExistingFile([p7mPath, p7ePath, zipP7sPath]);
+    // Normalize encrypted output to .zip.sig (prefer .zip.sig > .zip.p7m > .zip.p7e)
+    const encSource = firstExistingFile([encPath, p7mPath, p7ePath, zipP7sPath]);
     if (!encSource) {
       logCryptoProDirectoryContents(workDir, 'не найден зашифрованный файл после cryptcp -encrf');
       throw new Error(`cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${p7mPath}`);
@@ -580,7 +580,7 @@ class NbkiService {
 
       const state = submissionStorage.getState();
       const documentBaseName =
-        state?.documentBaseName || uploadedFilename.replace(/\.zip\.(enc|p7m)$/i, '');
+        state?.documentBaseName || uploadedFilename.replace(/\.zip\.(enc|p7m|sig)$/i, '');
       if (documentBaseName) {
         journalService.saveTicketZip(documentBaseName, ticketNumber, prepared.buffer);
       }

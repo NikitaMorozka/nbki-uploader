@@ -127,7 +127,7 @@ class AfWatchService {
         throw new Error(result.body || result.statusText || 'Ошибка отправки AF');
       }
       // Poll tickets 1 and 2 after successful upload so journal folder contains them
-      const uploadedFilename = result.outputFilename || `${getAfDocumentBaseName(filename)}.zst.p7m`;
+      const uploadedFilename = result.outputFilename || `${getAfDocumentBaseName(filename)}.zst.sig`;
       try {
         await this._pollAfTickets(uploadedFilename, documentBaseName);
       } catch (err) {

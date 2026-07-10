@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-require('dotenv').config();
+require('dotenv').config({ path: path.resolve(__dirname, '..', '..', '.env') });
 
 const backendRoot = path.resolve(__dirname, '..');
 
@@ -125,13 +125,21 @@ const resolvedDefaultDataDir = resolveStoragePath(process.env.DATA_DIR, defaultD
 const resolvedDefaultAfDataDir = resolveStoragePath(process.env.AF_DATA_DIR, defaultAfDataDir);
 const resolvedDefaultAfWatchDir = resolveStoragePath(process.env.AF_WATCH_DIR, defaultAfWatchDir);
 
-for (const dirPath of [resolvedDefaultDataDir, resolvedDefaultAfDataDir, resolvedDefaultAfWatchDir]) {
+function ensureDirectory(dirPath) {
   try {
     fs.mkdirSync(dirPath, { recursive: true });
   } catch (err) {
     console.warn(`⚠️ Не удалось создать директорию хранения: ${dirPath}`, err.message);
   }
 }
+
+for (const dirPath of [resolvedDefaultDataDir, resolvedDefaultAfDataDir, resolvedDefaultAfWatchDir]) {
+  ensureDirectory(dirPath);
+}
+
+ensureDirectory(path.join(resolvedDefaultDataDir, 'journal', String(new Date().getFullYear())));
+ensureDirectory(path.join(resolvedDefaultAfDataDir, 'journal', String(new Date().getFullYear())));
+ensureDirectory(resolvedDefaultAfWatchDir);
 
 const config = {
   port: parseInt(process.env.PORT || '3001', 10),

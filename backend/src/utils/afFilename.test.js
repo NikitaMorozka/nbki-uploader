@@ -15,7 +15,7 @@ const assert = (cond, msg) => {
 };
 
 const baseName = '9N01BB000001_20260616_130605_AF';
-const uploaded = `${baseName}.zst.p7m`;
+const uploaded = `${baseName}.zst.sig`;
 
 assert(
   getAfDocumentBaseName(uploaded) === baseName,

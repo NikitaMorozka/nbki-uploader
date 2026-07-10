@@ -53,7 +53,7 @@ class JournalService {
 
   /** Поиск папок документов по фрагменту имени XML (номер, дата и т.д.) */
   findDocuments(query) {
-    const q = String(query || '').trim().replace(/\.(xml|zip\.(enc|p7m))$/i, '');
+    const q = String(query || '').trim().replace(/\.(xml|zip\.(enc|p7m|sig))$/i, '');
     if (!q) return [];
 
     const journalRoot = this.getJournalRoot();
@@ -95,11 +95,14 @@ class JournalService {
     const exists = fs.existsSync(dir);
 
     const uploadedFilename = (() => {
+      // Prefer new .zip.sig format, support legacy formats for backward compatibility
+      const sigPath = path.join(dir, `${documentBaseName}.zip.sig`);
       const p7mPath = path.join(dir, `${documentBaseName}.zip.p7m`);
       const encPath = path.join(dir, `${documentBaseName}.zip.enc`);
+      if (fs.existsSync(sigPath)) return `${documentBaseName}.zip.sig`;
       if (fs.existsSync(p7mPath)) return `${documentBaseName}.zip.p7m`;
       if (fs.existsSync(encPath)) return `${documentBaseName}.zip.enc`;
-      return `${documentBaseName}.zip.p7m`;
+      return `${documentBaseName}.zip.sig`;
     })();
 
     const snapshot = {
