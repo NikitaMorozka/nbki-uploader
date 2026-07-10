@@ -850,7 +850,7 @@ router.get('/af/config', (_req, res) => {
   );
   const exampleSigPath = lastFile
     ? path.join(config.afDataDir, 'uploads', lastFile)
-    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.sig');
+    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.ZST.SIG');
 
   res.json({
     success: true,
@@ -868,7 +868,7 @@ router.get('/af/config', (_req, res) => {
       cert: config.nbkiCurlCprocspCert || null,
       exampleCommand: lastFile
         ? afService.formatUploadCommand(exampleSigPath, lastFile)
-        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.sig'),
+        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.ZST.SIG'),
       lastUploadedFile: lastFile,
     },
   });

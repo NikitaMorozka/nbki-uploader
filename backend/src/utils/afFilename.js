@@ -2,7 +2,7 @@
  * Формирование имён и URL для отправки AF (антифрод / мошенничество).
  *
  * Пример:
- *   uploaded: 9N01BB000001_20260616_130605_AF.zst.sig
+ *   uploaded: 9N01BB000001_20260616_130605_AF.ZST.SIG
  *   ticket 1:  9N01BB000001_20260616_130605_AF_TICKET1.ZST.SIG
  */
 
@@ -24,7 +24,7 @@ function getAfDocumentBaseName(uploadedFilename) {
 }
 
 function buildAfUploadFilename(documentBaseName) {
-  return `${documentBaseName}.zst.sig`;
+  return `${documentBaseName}.ZST.SIG`;
 }
 
 function buildAfTicketFilename(documentBaseName, ticketNumber) {

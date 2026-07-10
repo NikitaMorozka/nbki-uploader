@@ -364,7 +364,7 @@ class AfService {
     const zstSgnPath = path.join(workDir, `${baseName}.xml.zst.sgn`);
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
     const signedXmlZstUpperPath = path.join(workDir, `${baseName}.xml.zst.SIG`);
-    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.sig`);
+    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.p7s`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
     // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
@@ -374,6 +374,7 @@ class AfService {
 
     // CryptoArm (396b0ea): attached CAdES-T, DER, без --detached.
     // cryptcp-эквивалент — как в nbkiService, но с -attached вместо -detach.
+    // -cert обязателен: без него в подписи нет сертификата (ошибка НБКИ errorCode=5).
     // -strict нужен, чтобы избежать двойной подписи и получить чистый DER.
     runCommand(config.cryptcpBin, [
       '-signf',
@@ -381,6 +382,7 @@ class AfService {
       '-attached',
       '-strict',
       '-der',
+      '-cert',
       '-thumbprint',
       config.signCert,
       '-cadesTSA',
