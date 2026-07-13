@@ -40,4 +40,28 @@ function extractTicketXml(input) {
   return extractXmlFromZipBuffer(Buffer.from(input));
 }
 
-module.exports = { hasAcceptanceStatusOK, extractTicketXml };
+/**
+ * Разбор отказа в квитанции 1 (схема NotificationOfReceipt):
+ *   <acceptanceStatusFail/>
+ *   <Errors><errorCode>5</errorCode><errorMessage>...</errorMessage></Errors>
+ */
+function getTicketErrorInfo(input) {
+  const text = getSearchableText(input);
+  if (!text) return null;
+
+  const hasFailMarker = /<acceptanceStatusFail\b/i.test(text);
+  const errorsBlockMatch = text.match(/<Errors>([\s\S]*?)<\/Errors>/i);
+  if (!hasFailMarker && !errorsBlockMatch) return null;
+
+  const source = errorsBlockMatch ? errorsBlockMatch[1] : text;
+  const codeMatch = source.match(/<errorCode>([\s\S]*?)<\/errorCode>/i);
+  const messageMatch = source.match(/<errorMessage>([\s\S]*?)<\/errorMessage>/i);
+
+  return {
+    hasError: true,
+    errorCode: codeMatch ? codeMatch[1].trim() : null,
+    errorMessage: messageMatch ? messageMatch[1].trim() : null,
+  };
+}
+
+module.exports = { hasAcceptanceStatusOK, extractTicketXml, getTicketErrorInfo };

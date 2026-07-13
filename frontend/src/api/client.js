@@ -240,8 +240,9 @@ export async function getAfWatchStatus() {
   return data;
 }
 
-export async function getAfHistory(period = '24h') {
-  const { data } = await api.get('/af/history', { params: { period } });
+export async function getAfHistory(params = { period: '24h' }) {
+  const query = params.from && params.to ? { from: params.from, to: params.to } : { period: params.period || '24h' };
+  const { data } = await api.get('/af/history', { params: query });
   return data;
 }
 

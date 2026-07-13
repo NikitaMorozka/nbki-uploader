@@ -3,7 +3,7 @@ const path = require('path');
 const config = require('../config');
 const logger = require('../logger');
 const afService = require('./afService');
-const afSubmissionStorage = require('./afSubmissionStorage');
+const afJournalService = require('./afJournalService');
 const { getAfDocumentBaseName } = require('../utils/afFilename');
 
 const WATCH_STATE_FILE = 'watch-state.json';
@@ -99,6 +99,7 @@ class AfWatchService {
   async _processFile(filename) {
     const xmlPath = path.join(this.watchDir, filename);
     const documentBaseName = path.basename(filename, path.extname(filename));
+    const year = new Date().getFullYear();
     const jobDir = path.join(this.watchDir, 'jobs', `${Date.now()}-${documentBaseName}`);
     fs.mkdirSync(jobDir, { recursive: true });
     const tempXmlPath = path.join(jobDir, filename);
@@ -111,34 +112,45 @@ class AfWatchService {
       return;
     }
 
+    // С этого момента XML уже не лежит в корне share (перемещён в jobs/…) — повторно подхвачен не
+    // будет. Сама job-папка (а значит и временный XML) удаляется в finally ниже — то есть уже
+    // после того, как получен результат по тикетам (успех, отказ по тикету 1 или таймаут).
     try {
-      // Если уже есть предыдущая запись по этому документу, сбрасываем состояние
-      afSubmissionStorage.createSubmission({
-        outputFilename: null,
-        documentBaseName,
+      afJournalService.writeStatus(documentBaseName, year, {
+        source: 'watch',
+        phase: 'queued',
         originalName: filename,
-        uploadSuccess: false,
-        uploadPhase: 'queued',
-        uploadMessage: 'Файл принят, начинается обработка…',
+        error: null,
       });
+
+      afJournalService.writeStatus(documentBaseName, year, { phase: 'processing' });
 
       const result = await afService.uploadFile(tempXmlPath, filename);
       if (!result.success) {
-        throw new Error(result.body || result.statusText || 'Ошибка отправки AF');
+        const message = result.body || result.statusText || 'Ошибка отправки AF';
+        afJournalService.writeStatus(documentBaseName, year, { phase: 'upload_failed', error: message });
+        throw new Error(message);
       }
-      // Poll tickets 1 and 2 after successful upload so journal folder contains them
+
       const uploadedFilename = result.outputFilename || `${getAfDocumentBaseName(filename)}.ZST.SIG`;
-      try {
-        await this._pollAfTickets(uploadedFilename, documentBaseName);
-      } catch (err) {
-        logger.warn('AF watch: не удалось получить все тикеты после отправки', { uploadedFilename, error: err.message });
-      }
-      this.state.lastProcessed = { filename, documentBaseName, uploadedAt: new Date().toISOString(), outputFilename: result.outputFilename };
+      afJournalService.writeStatus(documentBaseName, year, {
+        phase: 'waiting_ticket1',
+        uploadedAt: new Date().toISOString(),
+        uploadedFilename,
+      });
+
+      await this._pollAndFinalize(uploadedFilename, documentBaseName, year);
+
+      this.state.lastProcessed = {
+        filename,
+        documentBaseName,
+        uploadedAt: new Date().toISOString(),
+        outputFilename: result.outputFilename,
+      };
       logger.info('AF watch: файл отправлен успешно', { filename, outputFilename: result.outputFilename });
     } catch (err) {
       logger.error('AF watch: ошибка обработки XML', { filename, error: err.message });
       this._recordError(filename, err);
-      // В случае ошибки нужно вернуть файл обратно в буфер? Решено: оставляем в jobs для диагностики.
     } finally {
       this._saveState();
       this._cleanupJobDir(jobDir);
@@ -155,30 +167,93 @@ class AfWatchService {
     }
   }
 
-  async _pollAfTickets(uploadedFilename, documentBaseName) {
-    const ticketNumbers = [1, 2];
-    for (const ticketNumber of ticketNumbers) {
-      try {
-        await this._pollTicket(uploadedFilename, ticketNumber);
-      } catch (err) {
-        logger.warn('AF watch: тикет не удалось получить в отведённое время', {
-          uploadedFilename,
-          ticketNumber,
-          error: err.message,
-        });
-      }
+  /**
+   * Тикет 2 запрашивается только если тикет 1 получен и не содержит явной ошибки
+   * (acceptanceStatusFail/Errors) — см. требования НБКИ п.4. Если тикет 1 не удалось получить
+   * вовсе (таймаут) или он содержит ошибку, тикет 2 не запрашивается.
+   */
+  async _pollAndFinalize(uploadedFilename, documentBaseName, year) {
+    let ticket1;
+    try {
+      ticket1 = await this._pollTicket(uploadedFilename, 1, documentBaseName, year);
+    } catch (err) {
+      logger.warn('AF watch: тикет 1 не удалось получить в отведённое время', {
+        uploadedFilename,
+        documentBaseName,
+        error: err.message,
+      });
+      afJournalService.writeStatus(documentBaseName, year, {
+        phase: 'ticket1_timeout',
+        error: err.message,
+      });
+      return;
+    }
+
+    if (ticket1?.errorInfo?.hasError) {
+      logger.info('AF watch: тикет 1 содержит ошибку, тикет 2 не запрашивается', {
+        uploadedFilename,
+        documentBaseName,
+        errorCode: ticket1.errorInfo.errorCode,
+      });
+      afJournalService.writeStatus(documentBaseName, year, {
+        phase: 'done',
+        ticket2: { skipped: true, skippedReason: 'ticket1_error' },
+      });
+      return;
+    }
+
+    afJournalService.writeStatus(documentBaseName, year, { phase: 'waiting_ticket2' });
+
+    try {
+      await this._pollTicket(uploadedFilename, 2, documentBaseName, year);
+      afJournalService.writeStatus(documentBaseName, year, { phase: 'done' });
+    } catch (err) {
+      logger.warn('AF watch: тикет 2 не удалось получить в отведённое время', {
+        uploadedFilename,
+        documentBaseName,
+        error: err.message,
+      });
+      afJournalService.writeStatus(documentBaseName, year, {
+        phase: 'ticket2_timeout',
+        error: err.message,
+      });
     }
   }
 
-  async _pollTicket(uploadedFilename, ticketNumber) {
+  async _pollTicket(uploadedFilename, ticketNumber, documentBaseName, year) {
     const maxWaitMs = 15 * 60 * 1000; // 15 минут
     const intervalMs = ticketNumber === 1 ? config.ticket1PollIntervalMs : config.ticket2PollIntervalMs;
     const deadline = Date.now() + maxWaitMs;
 
     while (Date.now() < deadline) {
-      const result = await afService.fetchTicket(uploadedFilename, ticketNumber);
+      const result = await afService.fetchTicket(uploadedFilename, ticketNumber, {
+        documentBaseName,
+        persist: 'document',
+      });
+
       if (result.status === 200 && !result.notReady) {
         logger.info('AF watch: тикет получен', { uploadedFilename, ticketNumber, filename: result.downloadFilename });
+
+        const ticketPatch = {
+          receivedAt: new Date().toISOString(),
+          acceptanceStatusOK: result.acceptanceStatusOK ?? null,
+          ticketXmlContent: result.ticketXml ?? null,
+        };
+        if (ticketNumber === 1) {
+          ticketPatch.errorCode = result.errorInfo?.errorCode ?? null;
+          ticketPatch.errorMessage = result.errorInfo?.errorMessage ?? null;
+        }
+
+        afJournalService.writeStatus(documentBaseName, year, {
+          phase:
+            ticketNumber === 1
+              ? result.errorInfo?.hasError
+                ? 'ticket1_error'
+                : 'ticket1_ok'
+              : 'ticket2_ok',
+          [`ticket${ticketNumber}`]: ticketPatch,
+        });
+
         return result;
       }
 

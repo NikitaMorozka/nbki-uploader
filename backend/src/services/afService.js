@@ -10,7 +10,7 @@ const {
   buildAfUploadFilename,
   buildAfTicketPollTargets,
 } = require('../utils/afFilename');
-const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
+const { hasAcceptanceStatusOK, extractTicketXml, getTicketErrorInfo } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
   const commandText = `${command} ${args.join(' ')}`;
@@ -504,7 +504,8 @@ class AfService {
     }
   }
 
-  async fetchTicket(uploadedFilename, ticketNumber) {
+  async fetchTicket(uploadedFilename, ticketNumber, options = {}) {
+    const { documentBaseName: explicitDocumentBaseName = null, persist = 'global' } = options;
     const pollPlan = buildAfTicketPollTargets(
       config.afTicketBaseUrls,
       uploadedFilename,
@@ -564,9 +565,10 @@ class AfService {
     const successAttempt = attempts.find((item) => item.status === 200 && item.data);
     const response = successAttempt || attempts[attempts.length - 1];
     const downloadFilename = successAttempt?.filename || pollPlan.targets[0]?.filename;
-    const state = afSubmissionStorage.getState();
     const documentBaseName =
-      state?.documentBaseName || getAfDocumentBaseName(uploadedFilename);
+      explicitDocumentBaseName ||
+      afSubmissionStorage.getState()?.documentBaseName ||
+      getAfDocumentBaseName(uploadedFilename);
 
     for (const attempt of attempts) {
       if (attempt.localPath && attempt !== successAttempt) {
@@ -596,13 +598,16 @@ class AfService {
       const ticketXml = prepared.buffer.toString('utf8');
       const acceptanceStatusOK =
         ticketNumber === 1 ? hasAcceptanceStatusOK(ticketXml || prepared.buffer) : null;
+      const errorInfo = ticketNumber === 1 ? getTicketErrorInfo(ticketXml || prepared.buffer) : null;
 
-      afSubmissionStorage.recordTicketDownload(ticketNumber, {
-        acceptanceStatusOK,
-        downloadFilename: prepared.downloadFilename,
-        rawDownloadFilename: downloadFilename,
-        ticketXmlContent: ticketXml,
-      });
+      if (persist === 'global') {
+        afSubmissionStorage.recordTicketDownload(ticketNumber, {
+          acceptanceStatusOK,
+          downloadFilename: prepared.downloadFilename,
+          rawDownloadFilename: downloadFilename,
+          ticketXmlContent: ticketXml,
+        });
+      }
 
       cleanupFiles([response.localPath]);
 
@@ -614,7 +619,9 @@ class AfService {
         isBinary: true,
         downloadFilename: prepared.downloadFilename,
         acceptanceStatusOK,
+        errorInfo,
         ticketXml,
+        documentBaseName,
         notReady: false,
         contentType: 'application/xml',
         filePath: prepared.xmlPath,
@@ -638,6 +645,8 @@ class AfService {
       isBinary: false,
       downloadFilename: null,
       acceptanceStatusOK: null,
+      errorInfo: null,
+      documentBaseName,
       notReady: allNotReady,
       ticketUrls,
       fetchedUrl: null,
