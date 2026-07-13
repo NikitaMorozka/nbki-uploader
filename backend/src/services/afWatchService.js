@@ -8,6 +8,13 @@ const { getAfDocumentBaseName } = require('../utils/afFilename');
 
 const WATCH_STATE_FILE = 'watch-state.json';
 
+class JobCancelledError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'JobCancelledError';
+  }
+}
+
 class AfWatchService {
   constructor() {
     this.watchDir = path.resolve(config.afWatchDir);
@@ -16,8 +23,35 @@ class AfWatchService {
     this.stableDelayMs = config.afWatchStableDelayMs;
     this.activeJobs = 0;
     this.timer = null;
+    // documentBaseName -> { cancelled: boolean } — активные задачи, которые можно отменить
+    this.activeControllers = new Map();
     this._ensureWatchDir();
     this._loadState();
+  }
+
+  /** Отменить активную обработку документа (например, долгое ожидание тикета) */
+  cancelDocument(documentBaseName) {
+    const control = this.activeControllers.get(documentBaseName);
+    if (!control) {
+      return { success: false, reason: 'not_active' };
+    }
+    control.cancelled = true;
+    logger.info('AF watch: запрошена отмена обработки', { documentBaseName });
+    return { success: true };
+  }
+
+  /** Прерываемая пауза — просыпается раньше срока, если control.cancelled выставлен */
+  _sleepCancellable(ms, control) {
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const tick = () => {
+        if (control?.cancelled) return resolve();
+        const elapsed = Date.now() - start;
+        if (elapsed >= ms) return resolve();
+        setTimeout(tick, Math.min(1000, ms - elapsed));
+      };
+      tick();
+    });
   }
 
   _ensureWatchDir() {
@@ -114,7 +148,10 @@ class AfWatchService {
 
     // С этого момента XML уже не лежит в корне share (перемещён в jobs/…) — повторно подхвачен не
     // будет. Сама job-папка (а значит и временный XML) удаляется в finally ниже — то есть уже
-    // после того, как получен результат по тикетам (успех, отказ по тикету 1 или таймаут).
+    // после того, как получен результат по тикетам (успех, отказ по тикету 1, отмена или таймаут).
+    const control = { cancelled: false };
+    this.activeControllers.set(documentBaseName, control);
+
     try {
       afJournalService.writeStatus(documentBaseName, year, {
         source: 'watch',
@@ -139,7 +176,11 @@ class AfWatchService {
         uploadedFilename,
       });
 
-      await this._pollAndFinalize(uploadedFilename, documentBaseName, year);
+      if (control.cancelled) {
+        throw new JobCancelledError('Отменено пользователем перед ожиданием тикетов');
+      }
+
+      await this._pollAndFinalize(uploadedFilename, documentBaseName, year, control);
 
       this.state.lastProcessed = {
         filename,
@@ -149,9 +190,18 @@ class AfWatchService {
       };
       logger.info('AF watch: файл отправлен успешно', { filename, outputFilename: result.outputFilename });
     } catch (err) {
-      logger.error('AF watch: ошибка обработки XML', { filename, error: err.message });
-      this._recordError(filename, err);
+      if (err instanceof JobCancelledError) {
+        logger.info('AF watch: обработка отменена пользователем', { filename, documentBaseName });
+        afJournalService.writeStatus(documentBaseName, year, {
+          phase: 'cancelled',
+          error: err.message,
+        });
+      } else {
+        logger.error('AF watch: ошибка обработки XML', { filename, error: err.message });
+        this._recordError(filename, err);
+      }
     } finally {
+      this.activeControllers.delete(documentBaseName);
       this._saveState();
       this._cleanupJobDir(jobDir);
     }
@@ -172,11 +222,12 @@ class AfWatchService {
    * (acceptanceStatusFail/Errors) — см. требования НБКИ п.4. Если тикет 1 не удалось получить
    * вовсе (таймаут) или он содержит ошибку, тикет 2 не запрашивается.
    */
-  async _pollAndFinalize(uploadedFilename, documentBaseName, year) {
+  async _pollAndFinalize(uploadedFilename, documentBaseName, year, control) {
     let ticket1;
     try {
-      ticket1 = await this._pollTicket(uploadedFilename, 1, documentBaseName, year);
+      ticket1 = await this._pollTicket(uploadedFilename, 1, documentBaseName, year, control);
     } catch (err) {
+      if (err instanceof JobCancelledError) throw err;
       logger.warn('AF watch: тикет 1 не удалось получить в отведённое время', {
         uploadedFilename,
         documentBaseName,
@@ -202,12 +253,17 @@ class AfWatchService {
       return;
     }
 
+    if (control.cancelled) {
+      throw new JobCancelledError('Отменено пользователем перед ожиданием тикета 2');
+    }
+
     afJournalService.writeStatus(documentBaseName, year, { phase: 'waiting_ticket2' });
 
     try {
-      await this._pollTicket(uploadedFilename, 2, documentBaseName, year);
+      await this._pollTicket(uploadedFilename, 2, documentBaseName, year, control);
       afJournalService.writeStatus(documentBaseName, year, { phase: 'done' });
     } catch (err) {
+      if (err instanceof JobCancelledError) throw err;
       logger.warn('AF watch: тикет 2 не удалось получить в отведённое время', {
         uploadedFilename,
         documentBaseName,
@@ -220,12 +276,16 @@ class AfWatchService {
     }
   }
 
-  async _pollTicket(uploadedFilename, ticketNumber, documentBaseName, year) {
+  async _pollTicket(uploadedFilename, ticketNumber, documentBaseName, year, control) {
     const maxWaitMs = 15 * 60 * 1000; // 15 минут
     const intervalMs = ticketNumber === 1 ? config.ticket1PollIntervalMs : config.ticket2PollIntervalMs;
     const deadline = Date.now() + maxWaitMs;
 
     while (Date.now() < deadline) {
+      if (control.cancelled) {
+        throw new JobCancelledError(`Отменено пользователем (ожидание тикета ${ticketNumber})`);
+      }
+
       const result = await afService.fetchTicket(uploadedFilename, ticketNumber, {
         documentBaseName,
         persist: 'document',
@@ -258,7 +318,11 @@ class AfWatchService {
       }
 
       const sleepMs = Math.max(intervalMs, 5000);
-      await new Promise((resolve) => setTimeout(resolve, sleepMs));
+      await this._sleepCancellable(sleepMs, control);
+    }
+
+    if (control.cancelled) {
+      throw new JobCancelledError(`Отменено пользователем (ожидание тикета ${ticketNumber})`);
     }
 
     throw new Error(`Тикет ${ticketNumber} не стал доступен за ${Math.round(maxWaitMs / 60000)} мин`);
@@ -284,6 +348,7 @@ class AfWatchService {
       intervalMs: this.intervalMs,
       lastProcessed: this.state.lastProcessed,
       errors: this.state.errors || [],
+      activeDocuments: Array.from(this.activeControllers.keys()),
     };
   }
 }

@@ -28,8 +28,15 @@ import {
 import DownloadIcon from '@mui/icons-material/Download';
 import SearchIcon from '@mui/icons-material/Search';
 import FolderOffIcon from '@mui/icons-material/FolderOff';
-import { getAfHistory, searchAfJournal, downloadAfJournal, parseApiError } from '../api/client';
+import CancelIcon from '@mui/icons-material/Cancel';
+import { getAfHistory, searchAfJournal, downloadAfJournal, cancelAfWatchJob, parseApiError } from '../api/client';
 import { downloadBase64File } from '../utils/download';
+
+const IN_FLIGHT_PHASES = new Set(['queued', 'processing', 'waiting_ticket1', 'waiting_ticket2']);
+
+function isCancellable(doc) {
+  return doc?.status?.source === 'watch' && IN_FLIGHT_PHASES.has(doc?.status?.phase);
+}
 
 const periods = [
   { value: '30m', label: '30 минут' },
@@ -51,6 +58,7 @@ const STATUS_META = {
   ticket2_ok: { label: 'Тикет 2 получен', color: 'success' },
   done: { label: 'Завершено', color: 'success' },
   error: { label: 'Ошибка', color: 'error' },
+  cancelled: { label: 'Отменено', color: 'default' },
 };
 
 const SOURCE_META = {
@@ -151,7 +159,7 @@ function TicketXmlBlock({ ticketNumber, ticket }) {
   );
 }
 
-function DocumentDetails({ doc, downloading, onDownload }) {
+function DocumentDetails({ doc, downloading, cancelling, onDownload, onCancel }) {
   if (!doc) return null;
   const status = doc.status;
 
@@ -170,6 +178,18 @@ function DocumentDetails({ doc, downloading, onDownload }) {
         >
           Скачать папку (ZIP)
         </Button>
+        {isCancellable(doc) && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            startIcon={cancelling ? <CircularProgress size={16} color="inherit" /> : <CancelIcon />}
+            onClick={() => onCancel(doc)}
+            disabled={cancelling}
+          >
+            Отменить ожидание
+          </Button>
+        )}
       </Stack>
 
       {status?.error && (
@@ -193,6 +213,7 @@ export default function AfHistoryPage() {
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
   const [downloadingKey, setDownloadingKey] = useState(null);
+  const [cancellingKey, setCancellingKey] = useState(null);
   const [selected, setSelected] = useState(null);
 
   const [query, setQuery] = useState('');
@@ -239,6 +260,41 @@ export default function AfHistoryPage() {
       setError(parseApiError(err));
     } finally {
       setDownloadingKey(null);
+    }
+  };
+
+  const sameDoc = (a, b) => a.documentBaseName === b.documentBaseName && String(a.year) === String(b.year);
+
+  const refreshDocumentState = async (doc) => {
+    try {
+      const data = await searchAfJournal(doc.documentBaseName);
+      const updated = data.documents?.find((d) => sameDoc(d, doc));
+      if (!updated) return;
+      setHistory((prev) => prev.map((d) => (sameDoc(d, doc) ? updated : d)));
+      setSearchResults((prev) => prev.map((d) => (sameDoc(d, doc) ? updated : d)));
+      setSelected((prev) => (prev && sameDoc(prev, doc) ? updated : prev));
+    } catch {
+      // Обновление статуса — best effort, ошибку отмены уже показали при необходимости
+    }
+  };
+
+  const handleCancel = async (doc) => {
+    const key = `${doc.year}-${doc.documentBaseName}`;
+    setCancellingKey(key);
+    setError(null);
+    try {
+      const data = await cancelAfWatchJob(doc.documentBaseName);
+      if (!data.success) {
+        setError({ message: data.message || 'Не удалось отменить обработку' });
+        return;
+      }
+      // Отмена подхватывается фоновым циклом ожидания в течение ~1 сек — дадим ему время обновить статус
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await refreshDocumentState(doc);
+    } catch (err) {
+      setError(parseApiError(err));
+    } finally {
+      setCancellingKey(null);
     }
   };
 
@@ -372,24 +428,47 @@ export default function AfHistoryPage() {
                           <StatusChip status={doc.status} />
                         </TableCell>
                         <TableCell align="right">
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={
-                              downloadingKey === key ? (
-                                <CircularProgress size={16} color="inherit" />
-                              ) : (
-                                <DownloadIcon />
-                              )
-                            }
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              handleDownload(doc);
-                            }}
-                            disabled={downloadingKey === key}
-                          >
-                            ZIP
-                          </Button>
+                          <Stack direction="row" spacing={1} justifyContent="flex-end">
+                            {isCancellable(doc) && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="error"
+                                startIcon={
+                                  cancellingKey === key ? (
+                                    <CircularProgress size={16} color="inherit" />
+                                  ) : (
+                                    <CancelIcon />
+                                  )
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleCancel(doc);
+                                }}
+                                disabled={cancellingKey === key}
+                              >
+                                Отменить
+                              </Button>
+                            )}
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={
+                                downloadingKey === key ? (
+                                  <CircularProgress size={16} color="inherit" />
+                                ) : (
+                                  <DownloadIcon />
+                                )
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleDownload(doc);
+                              }}
+                              disabled={downloadingKey === key}
+                            >
+                              ZIP
+                            </Button>
+                          </Stack>
                         </TableCell>
                       </TableRow>
                     );
@@ -468,7 +547,9 @@ export default function AfHistoryPage() {
             <DocumentDetails
               doc={selected}
               downloading={downloadingKey === selectedKey}
+              cancelling={cancellingKey === selectedKey}
               onDownload={handleDownload}
+              onCancel={handleCancel}
             />
           </CardContent>
         </Card>

@@ -482,6 +482,26 @@ router.get('/af/watch/status', (_req, res) => {
   });
 });
 
+router.post('/af/watch/cancel', (req, res) => {
+  const documentBaseName = String(req.body?.documentBaseName || '').trim();
+  if (!documentBaseName) {
+    return res.status(400).json({ success: false, message: 'Укажите documentBaseName' });
+  }
+
+  const result = afWatchService.cancelDocument(documentBaseName);
+  if (!result.success) {
+    return res.status(404).json({
+      success: false,
+      message: 'Документ сейчас не в очереди автообработки (уже завершён или не обрабатывается)',
+    });
+  }
+
+  res.json({
+    success: true,
+    message: 'Отмена запрошена — обработка остановится в течение нескольких секунд',
+  });
+});
+
 router.get('/af/history', (req, res) => {
   try {
     const fromRaw = req.query.from ? Number(req.query.from) || Date.parse(req.query.from) : null;
