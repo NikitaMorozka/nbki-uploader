@@ -318,10 +318,11 @@ class NbkiService {
     const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
     const p7mPath = path.join(workDir, `${baseName}.zip.p7m`);
     const zipP7sPath = path.join(workDir, `${baseName}.zip.p7s`);
-    const encPath = path.join(workDir, `${baseName}.zip.sig`); // final expected name - use .sig format
+    const zipSigPath = path.join(workDir, `${baseName}.zip.sig`);
+    const encPath = path.join(workDir, `${baseName}.zip.enc`); // расширение по требованиям НБКИ (п.1: "Расширение итогового файла: .zip.enc")
 
     // cleanup old artifacts
-    cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, encPath]);
+    cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, zipSigPath, encPath]);
 
     // Step 1: sign (detached) — include chain with -cert as in the shell script
     runCommand(config.cryptcpBin, [
@@ -359,8 +360,8 @@ class NbkiService {
     ], workDir);
     logCryptoProDirectoryContents(workDir, 'после cryptcp -encrf');
 
-    // Normalize encrypted output to .zip.sig (prefer .zip.sig > .zip.p7m > .zip.p7e)
-    const encSource = firstExistingFile([encPath, p7mPath, p7ePath, zipP7sPath]);
+    // Normalize encrypted output to .zip.enc (prefer .zip.enc > .zip.p7m > .zip.p7e > .zip.p7s > .zip.sig)
+    const encSource = firstExistingFile([encPath, p7mPath, p7ePath, zipP7sPath, zipSigPath]);
     if (!encSource) {
       logCryptoProDirectoryContents(workDir, 'не найден зашифрованный файл после cryptcp -encrf');
       throw new Error(`cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${p7mPath}`);

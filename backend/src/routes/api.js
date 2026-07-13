@@ -473,7 +473,7 @@ router.get('/config', (_req, res) => {
   const uploadUrl = `${config.nbkiBaseUrl}${config.nbkiUploadPath}`;
   const exampleEncPath = lastFile
     ? path.join(config.dataDir, 'uploads', lastFile)
-    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.sig');
+    : path.join(config.dataDir, 'uploads', 'DOCUMENT.zip.enc');
 
   res.json({
     success: true,

@@ -95,14 +95,14 @@ class JournalService {
     const exists = fs.existsSync(dir);
 
     const uploadedFilename = (() => {
-      // Prefer new .zip.sig format, support legacy formats for backward compatibility
-      const sigPath = path.join(dir, `${documentBaseName}.zip.sig`);
-      const p7mPath = path.join(dir, `${documentBaseName}.zip.p7m`);
+      // Расширение по требованиям НБКИ — .zip.enc; остальные — для обратной совместимости со старыми записями журнала
       const encPath = path.join(dir, `${documentBaseName}.zip.enc`);
-      if (fs.existsSync(sigPath)) return `${documentBaseName}.zip.sig`;
-      if (fs.existsSync(p7mPath)) return `${documentBaseName}.zip.p7m`;
+      const p7mPath = path.join(dir, `${documentBaseName}.zip.p7m`);
+      const sigPath = path.join(dir, `${documentBaseName}.zip.sig`);
       if (fs.existsSync(encPath)) return `${documentBaseName}.zip.enc`;
-      return `${documentBaseName}.zip.sig`;
+      if (fs.existsSync(p7mPath)) return `${documentBaseName}.zip.p7m`;
+      if (fs.existsSync(sigPath)) return `${documentBaseName}.zip.sig`;
+      return `${documentBaseName}.zip.enc`;
     })();
 
     const snapshot = {
