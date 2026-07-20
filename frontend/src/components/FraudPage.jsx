@@ -41,7 +41,7 @@ function formatInterval(ms) {
   return `${ms / 1000} сек`;
 }
 
-export default function FraudPage() {
+export default function FraudPage({ active = true }) {
   const queryClient = useQueryClient();
   const pollAbortRef = useRef({});
 
@@ -53,12 +53,14 @@ export default function FraudPage() {
   const { data: config } = useQuery({
     queryKey: ['config-af'],
     queryFn: getConfigAf,
-    refetchInterval: 30000,
+    enabled: active,
+    refetchInterval: active ? 30000 : false,
   });
   const { data: lastFileData } = useQuery({
     queryKey: ['last-file-af'],
     queryFn: getLastFileAf,
-    refetchInterval: 5000,
+    enabled: active,
+    refetchInterval: active ? 5000 : false,
   });
 
   const lastUploadedFile = lastFileData?.filename ?? null;

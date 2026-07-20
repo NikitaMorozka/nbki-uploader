@@ -53,24 +53,32 @@ class JournalService {
 
   /** Поиск папок документов по фрагменту имени XML (номер, дата и т.д.) */
   findDocuments(query) {
-    const q = String(query || '').trim().replace(/\.(xml|zip\.enc)$/i, '');
+    const q = String(query || '').trim().replace(/\.(xml|zip\.(enc|p7m|sig))$/i, '');
     if (!q) return [];
 
     const journalRoot = this.getJournalRoot();
     if (!fs.existsSync(journalRoot)) return [];
 
     const matches = [];
-    for (const year of fs.readdirSync(journalRoot)) {
-      const yearDir = path.join(journalRoot, year);
-      if (!fs.statSync(yearDir).isDirectory()) continue;
+    try {
+      for (const year of fs.readdirSync(journalRoot)) {
+        const yearDir = path.join(journalRoot, year);
+        if (!fs.existsSync(yearDir) || !fs.statSync(yearDir).isDirectory()) continue;
 
-      for (const name of fs.readdirSync(yearDir)) {
-        const docDir = path.join(yearDir, name);
-        if (!fs.statSync(docDir).isDirectory()) continue;
-        if (name.includes(q) || name === q) {
-          matches.push({ documentBaseName: name, year, dir: docDir });
+        try {
+          for (const name of fs.readdirSync(yearDir)) {
+            const docDir = path.join(yearDir, name);
+            if (!fs.existsSync(docDir) || !fs.statSync(docDir).isDirectory()) continue;
+            if (name.includes(q) || name === q) {
+              matches.push({ documentBaseName: name, year, dir: docDir });
+            }
+          }
+        } catch {
+          // ignore unreadable year directory
         }
       }
+    } catch {
+      return [];
     }
 
     return matches.sort((a, b) => {
@@ -85,7 +93,17 @@ class JournalService {
   getDocumentSnapshot(documentBaseName, year) {
     const dir = path.join(this.getJournalRoot(), String(year), documentBaseName);
     const exists = fs.existsSync(dir);
-    const uploadedFilename = `${documentBaseName}.zip.enc`;
+
+    const uploadedFilename = (() => {
+      // Расширение по требованиям НБКИ — .zip.enc; остальные — для обратной совместимости со старыми записями журнала
+      const encPath = path.join(dir, `${documentBaseName}.zip.enc`);
+      const p7mPath = path.join(dir, `${documentBaseName}.zip.p7m`);
+      const sigPath = path.join(dir, `${documentBaseName}.zip.sig`);
+      if (fs.existsSync(encPath)) return `${documentBaseName}.zip.enc`;
+      if (fs.existsSync(p7mPath)) return `${documentBaseName}.zip.p7m`;
+      if (fs.existsSync(sigPath)) return `${documentBaseName}.zip.sig`;
+      return `${documentBaseName}.zip.enc`;
+    })();
 
     const snapshot = {
       documentBaseName,

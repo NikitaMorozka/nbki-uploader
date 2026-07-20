@@ -4,7 +4,7 @@
  */
 const { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets } = require('./filename');
 
-const filename = '0001BB000001_20260101_181215.zip.p7m';
+const filename = '0001BB000001_20260101_181215.zip.sig';
 
 const t1 = buildTicketFilenames(filename, 1);
 const t2 = buildTicketFilenames(filename, 2);
@@ -14,7 +14,7 @@ const assert = (cond, msg) => {
 };
 
 assert(
-  t1.primary === '0001BB000001_20260101_181215_ticket1.zip.p7m',
+  t1.primary === '0001BB000001_20260101_181215_ticket1.zip.sig',
   `ticket1 primary: got ${t1.primary}`
 );
 assert(
@@ -22,7 +22,7 @@ assert(
   `ticket1 fallback: got ${t1.fallback}`
 );
 assert(
-  t2.primary === '0001BB000001_20260101_181215_ticket2.zip.p7m',
+  t2.primary === '0001BB000001_20260101_181215_ticket2.zip.sig',
   `ticket2 primary: got ${t2.primary}`
 );
 
@@ -57,11 +57,11 @@ assert(
 const urls = buildTicketUrls(
   'https://reports.demo.nbki.ru',
   '/inout/outGUTDF',
-  '0001BB000001_20260101_181215.zip.p7m',
+  '0001BB000001_20260101_181215.zip.sig',
   1
 );
 assert(
-  urls.primaryUrl === 'https://reports.demo.nbki.ru/inout/outGUTDF/0001BB000001_20260101_181215_ticket1.zip.p7m',
+  urls.primaryUrl === 'https://reports.demo.nbki.ru/inout/outGUTDF/0001BB000001_20260101_181215_ticket1.zip.sig',
   `primary URL: got ${urls.primaryUrl}`
 );
 assert(

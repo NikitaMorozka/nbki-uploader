@@ -36,7 +36,7 @@ nbki-uploader/
 │   │   ├── routes/api.js          ← REST API
 │   │   ├── services/
 │   │   │   ├── nbkiService.js     ← отправка, опрос тикетов
-│   │   │   ├── journalService.js  ← журнал в ../data-nbki-uploader/data/journal/
+│   │   │   ├── journalService.js  ← журнал в DATA_DIR/journal/
 │   │   │   └── submissionStorage.js ← состояние тикетов, лимиты опроса
 │   │   └── utils/filename.js      ← формирование URL тикетов
 │   └── package.json
@@ -46,11 +46,11 @@ nbki-uploader/
 │       ├── api/client.js          ← HTTP-клиент
 │       ├── theme.js               ← цвета и стиль
 │       └── components/            ← UI-блоки
-├── ../data-nbki-uploader/
-│   ├── data/                     ← журнал, uploads (создаётся автоматически)
-│   └── data-af/                  ← AF файлы и журнал
 └── .env.example
 ```
+
+Данные (журнал, uploads, AF) хранятся вне репозитория — по умолчанию
+в `/opt/data-nbki/data` и `/opt/data-nbki/data-af` (см. `DATA_DIR`/`AF_DATA_DIR`).
 
 ---
 
@@ -149,13 +149,13 @@ TICKET2_POLL_INTERVAL_MS=300000   # 5 минут — тикет 2
 | `frontend/src/components/NbkiPage.jsx` | Вторая страница с инструкциями НБКИ и деталями подписи |
 | `frontend/vite.config.js` | Прокси `/api` → backend |
 
-На странице NBKI собраны требования к подписи, URL-ам, заголовкам и получению тикетов. Это помогает разработчикам видеть специфику отправки `https://reports.test-alfa.nbki.ru/af/v1/file/{имя}` прямо в интерфейсе.
+На странице NBKI собраны требования к подписи, URL-ам, заголовкам и получению тикетов. Это помогает разработчикам видеть специфику отправки `{AF_BASE_URL}/af/v1/file/{имя}` прямо в интерфейсе.
 
 ---
 
 ## Журнал
 
-Путь: `../data-nbki-uploader/data/journal/{год}/{имя_xml}/`
+Путь: `DATA_DIR/journal/{год}/{имя_xml}/` (по умолчанию `/opt/data-nbki/data/journal/...`)
 
 В каждой папке до 3 файлов:
 - `{имя}.zip` — исходный архив

@@ -10,10 +10,27 @@ const {
   buildAfUploadFilename,
   buildAfTicketPollTargets,
 } = require('../utils/afFilename');
-const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
+const { hasAcceptanceStatusOK, extractTicketXml, getTicketErrorInfo } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
-  logger.info('AF: выполнение команды', { command, args, cwd });
+  const commandText = `${command} ${args.join(' ')}`;
+  
+  // Enhanced logging for cryptographic commands
+  let debugInfo = { command, cwd };
+  if (command.includes('cryptcp') || command.includes('cryptoarm')) {
+    // Log certificate parameters with hex dump for debugging hidden characters
+    debugInfo.argsWithHex = args.map((arg, idx) => {
+      if (arg === '--cert' || arg === '--encrypt' || arg === '-thumbprint') {
+        const nextArg = args[idx + 1];
+        if (nextArg && nextArg.match(/^[0-9A-Fa-f]+$/)) {
+          return `${arg}/${nextArg} (hex: ${Buffer.from(nextArg).toString('hex')})`;
+        }
+      }
+      return arg;
+    }).filter(Boolean);
+  }
+  
+  logger.info('AF: выполнение команды', debugInfo);
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
@@ -21,19 +38,29 @@ function runCommand(command, args, cwd) {
     timeout: config.commandTimeoutMs,
   });
 
+  const stderr = String(result.stderr || '').trim();
+  const stdout = String(result.stdout || '').trim();
+
   if (result.error) {
-    throw new Error(`Команда не выполнена: ${result.error.message}`);
+    if (result.error.code === 'ETIMEDOUT' || result.signal === 'SIGTERM') {
+      throw new Error(
+        `Команда ${commandText} не выполнена: превышено время ожидания ${config.commandTimeoutMs} мс.` +
+          (stderr || stdout ? ` ${stderr || stdout}` : '')
+      );
+    }
+    throw new Error(`Команда ${commandText} не выполнена: ${result.error.message}. ${stderr || stdout}`);
   }
 
-  if (result.status !== 0) {
-    const stderr = String(result.stderr || '').trim();
-    const stdout = String(result.stdout || '').trim();
-    throw new Error(
-      `Команда ${command} ${args.join(' ')} завершилась с кодом ${result.status}. ${stderr || stdout}`
-    );
+  if (result.status !== 0 || result.signal) {
+    const exitInfo = result.signal
+      ? `завершена сигналом ${result.signal}`
+      : result.status !== null
+      ? `завершилась с кодом ${result.status}`
+      : 'завершилась по неизвестной причине';
+    throw new Error(`Команда ${commandText} ${exitInfo}. ${stderr || stdout}`);
   }
 
-  return String(result.stdout || '').trim();
+  return stdout;
 }
 
 function cleanupFiles(files) {
@@ -46,6 +73,37 @@ function cleanupFiles(files) {
       logger.warn('AF: не удалось удалить временный файл', { file, error: err.message });
     }
   }
+}
+
+function firstExistingFile(files) {
+  return files.find((file) => file && fs.existsSync(file)) || null;
+}
+
+function listDirectoryFiles(dir) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (err) {
+    logger.warn('AF: не удалось прочитать содержимое директории', { dir, error: err.message });
+    return [];
+  }
+}
+
+function logCryptoProDirectoryContents(workDir, message) {
+  const files = listDirectoryFiles(workDir);
+  logger.info('AF: содержимое рабочей директории CryptoPro', { message, workDir, files });
+}
+
+function moveCryptoProOutput(candidates, targetPath, errorMessage) {
+  const sourcePath = firstExistingFile(candidates);
+  if (!sourcePath) {
+    logCryptoProDirectoryContents(path.dirname(targetPath), 'не найдено ожидаемого выхода cryptcp');
+    throw new Error(errorMessage);
+  }
+  if (sourcePath !== targetPath) {
+    cleanupFiles([targetPath]);
+    fs.renameSync(sourcePath, targetPath);
+  }
+  return targetPath;
 }
 
 function appendCurlCprocspTlsArgs(args) {
@@ -75,6 +133,7 @@ function createAfCurlCprocspBinaryUploadArgs(url, filePath) {
   args.push('-X', 'POST');
   args.push('-H', 'Content-Type: application/octet-stream');
   args.push('-H', `Content-Length: ${fileSize}`);
+  args.push('-w', '\nHTTP_CODE:%{http_code}');
   args.push('--data-binary', `@${filePath}`);
   args.push('--silent', '--show-error');
   args.push(url);
@@ -164,7 +223,7 @@ function runCurlCprocspBinaryUpload(url, filePath) {
 
   const args = createAfCurlCprocspBinaryUploadArgs(url, filePath);
   const shellCommand = formatAfCurlCprocspUploadCommand(url, filePath);
-  logger.info('AF: curl-cprocsp (отправка)', { command: config.nbkiCurlCprocspCommand, shellCommand });
+  logger.info('AF: curl-cprocsp upload starting', { url, filePath, command: config.nbkiCurlCprocspCommand });
 
   const result = spawnSync(config.nbkiCurlCprocspCommand, args, {
     encoding: 'utf8',
@@ -172,36 +231,32 @@ function runCurlCprocspBinaryUpload(url, filePath) {
     timeout: config.uploadTimeoutMs,
   });
 
+  const stderr = String(result.stderr || '').trim();
+  const stdout = String(result.stdout || '').trim();
+  const httpCode = parseCurlHttpCode(stdout);
+  const body = stdout.replace(/\nHTTP_CODE:\d+\s*$/, '');
+
   if (result.error) {
+    logger.error('AF: curl-cprocsp execution failed', { error: result.error.message, stderr, stdout, url });
     throw new Error(`curl-cprocsp не выполнен: ${result.error.message}`);
   }
+
   if (result.status !== 0) {
-    const stderr = String(result.stderr || '').trim();
-    const stdout = String(result.stdout || '').trim();
+    logger.error('AF: curl-cprocsp exited with error', { exitCode: result.status, httpCode, stderr, stdout, url, filePath });
     throw new Error(
-      `curl-cprocsp завершился с кодом ${result.status}. ${stderr || stdout}`
+      `curl-cprocsp завершился с кодом ${result.status}${httpCode ? ` (HTTP ${httpCode})` : ''}. ${stderr || stdout}`
     );
   }
 
-  return String(result.stdout || '').trim();
-}
+  logger.info('AF: curl-cprocsp upload result', { httpCode, url, filePath, success: httpCode === 200, body: body.slice(0, 200) });
 
-function findExtractedZstPath(outputDir, sigPath) {
-  const expectedName = path.basename(sigPath, '.SIG');
-  const expectedLower = expectedName.toLowerCase();
-  const candidates = fs.readdirSync(outputDir).filter((name) => {
-    const lower = name.toLowerCase();
-    return (
-      lower === expectedLower ||
-      lower === `${expectedLower}.zst` ||
-      lower === expectedLower.replace(/\.zst$/i, '') ||
-      lower === expectedLower.replace(/\.zst$/i, '') + '.zst'
-    );
-  });
-  if (candidates.length === 1) {
-    return path.join(outputDir, candidates[0]);
+  if (httpCode !== 200) {
+    const errorMsg = `Ошибка отправки AF: HTTP ${httpCode}${body ? '. ' + body.slice(0, 200) : ''}`;
+    logger.error('AF: upload returned non-200 status', { httpCode, body: body.slice(0, 500), url });
+    throw new Error(errorMsg);
   }
-  return null;
+
+  return body;
 }
 
 function getPossibleExtractedNames(sigPath) {
@@ -257,18 +312,21 @@ function extractZstFromSignedTicket(sigPath, outputDir) {
 
   logger.info('AF: извлечение ZST из подписанного тикета', { sigPath, outputDir });
 
-  runCommand(config.cryptoArmBin, [
-    'verify',
-    '--source-file', sigResolved,
-    '--unsign', outputDir,
+  // `cryptcp -unsign` is parsed as `-u sign` by CryptoPro on Linux,
+  // which tries to open the user store named "nsign".
+  const outputPath = path.join(outputDir, path.basename(sigResolved, '.SIG'));
+  runCommand(config.cryptcpBin, [
+    '-verify',
+    '-attached',
+    sigResolved,
+    outputPath,
   ], workDir);
 
-  const extractedPath = findExtractedZstPath(outputDir, sigResolved);
-  if (!extractedPath) {
+  if (!fs.existsSync(outputPath)) {
     throw new Error(`Не удалось извлечь ZST из подписи: ${sigPath}`);
   }
 
-  return extractedPath;
+  return outputPath;
 }
 
 function decompressZstToXml(zstPath, xmlPath) {
@@ -303,44 +361,41 @@ class AfService {
     const xmlPathResolved = path.resolve(xmlPath);
     const baseName = path.basename(originalName, path.extname(originalName));
     const zstPath = path.join(workDir, `${baseName}.xml.zst`);
+    const zstSgnPath = path.join(workDir, `${baseName}.xml.zst.sgn`);
     const signedXmlZstPath = path.join(workDir, `${baseName}.xml.zst.sig`);
+    const signedXmlZstUpperPath = path.join(workDir, `${baseName}.xml.zst.SIG`);
+    const zstP7sPath = path.join(workDir, `${baseName}.xml.zst.p7s`);
     const sigPath = path.join(workDir, buildAfUploadFilename(baseName));
 
-    // Если итоговый файл подписи уже существует — не перезаписываем его.
-    if (fs.existsSync(sigPath)) {
-      logger.info('AF: подпись уже существует, пропускаем сжатие и подпись', { sigPath });
-      return { sigPath, outputFilename: path.basename(sigPath) };
-    }
+    // Всегда готовим файл заново: старые артефакты могут привести к повторной подписи.
+    cleanupFiles([zstPath, zstSgnPath, signedXmlZstPath, signedXmlZstUpperPath, zstP7sPath, sigPath]);
 
-    // Если .zst уже есть — не перезаписываем его (избегаем запроса перезаписи zstd).
-    if (!fs.existsSync(zstPath)) {
-      runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
-    } else {
-      logger.info('AF: zst уже существует, пропускаем сжатие', { zstPath });
-    }
+    runCommand(config.zstdCommand, ['-z', xmlPathResolved, '-o', zstPath], workDir);
 
-    // Удаляем старый временный файл подписи, если он есть, чтобы CryptoArm создал свежий.
-    try {
-      if (fs.existsSync(signedXmlZstPath)) fs.unlinkSync(signedXmlZstPath);
-    } catch (err) {
-      logger.warn('AF: не удалось удалить старый временный файл подписи', { signedXmlZstPath, error: err.message });
-    }
-
-    runCommand(config.cryptoArmBin, [
-      'sign',
-      '--cert', config.signCert,
-      '--standard', 'CAdES-T',
-      '--tsp', config.tspUrl,
-      '--enc', 'DER',
-      '--ext', 'sig',
-      '--source-file', zstPath,
+    // CryptoArm (396b0ea): attached CAdES-T, DER, без --detached.
+    // cryptcp-эквивалент — как в nbkiService, но с -attached вместо -detach.
+    // -cert обязателен: без него в подписи нет сертификата (ошибка НБКИ errorCode=5).
+    // -strict нужен, чтобы избежать двойной подписи и получить чистый DER.
+    runCommand(config.cryptcpBin, [
+      '-signf',
+      '-cadest',
+      '-attached',
+      '-strict',
+      '-der',
+      '-cert',
+      '-thumbprint',
+      config.signCert,
+      '-cadesTSA',
+      config.tspUrl,
+      zstPath,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -signf (AF)');
 
-    if (!fs.existsSync(signedXmlZstPath)) {
-      throw new Error(`CryptoArm не создал файл подписи: ${signedXmlZstPath}`);
-    }
-
-    fs.renameSync(signedXmlZstPath, sigPath);
+    moveCryptoProOutput(
+      [zstSgnPath, signedXmlZstPath, signedXmlZstUpperPath, zstP7sPath, sigPath],
+      sigPath,
+      `cryptcp не создал файл подписи: ожидался ${zstSgnPath} или ${signedXmlZstPath}`
+    );
     cleanupFiles([zstPath]);
 
     return { sigPath, outputFilename: path.basename(sigPath) };
@@ -350,15 +405,20 @@ class AfService {
     const url = `${config.afBaseUrl.replace(/\/$/, '')}${config.afUploadPath}/${outputFilename}`;
 
     if (config.useNbkiCurlCprocsp) {
-      const stdout = runCurlCprocspBinaryUpload(url, sigPath);
-      return {
-        status: 200,
-        statusText: 'OK',
-        body: stdout,
-        success: true,
-        headers: {},
-        uploadUrl: url,
-      };
+      try {
+        const body = runCurlCprocspBinaryUpload(url, sigPath);
+        return {
+          status: 200,
+          statusText: 'OK',
+          body,
+          success: true,
+          headers: {},
+          uploadUrl: url,
+        };
+      } catch (err) {
+        logger.error('AF: curl-cprocsp upload failed', { error: err.message, url, filePath: sigPath });
+        throw err;
+      }
     }
 
     const fileBuffer = fs.readFileSync(sigPath);
@@ -444,7 +504,8 @@ class AfService {
     }
   }
 
-  async fetchTicket(uploadedFilename, ticketNumber) {
+  async fetchTicket(uploadedFilename, ticketNumber, options = {}) {
+    const { documentBaseName: explicitDocumentBaseName = null, persist = 'global' } = options;
     const pollPlan = buildAfTicketPollTargets(
       config.afTicketBaseUrls,
       uploadedFilename,
@@ -504,9 +565,10 @@ class AfService {
     const successAttempt = attempts.find((item) => item.status === 200 && item.data);
     const response = successAttempt || attempts[attempts.length - 1];
     const downloadFilename = successAttempt?.filename || pollPlan.targets[0]?.filename;
-    const state = afSubmissionStorage.getState();
     const documentBaseName =
-      state?.documentBaseName || getAfDocumentBaseName(uploadedFilename);
+      explicitDocumentBaseName ||
+      afSubmissionStorage.getState()?.documentBaseName ||
+      getAfDocumentBaseName(uploadedFilename);
 
     for (const attempt of attempts) {
       if (attempt.localPath && attempt !== successAttempt) {
@@ -536,13 +598,16 @@ class AfService {
       const ticketXml = prepared.buffer.toString('utf8');
       const acceptanceStatusOK =
         ticketNumber === 1 ? hasAcceptanceStatusOK(ticketXml || prepared.buffer) : null;
+      const errorInfo = ticketNumber === 1 ? getTicketErrorInfo(ticketXml || prepared.buffer) : null;
 
-      afSubmissionStorage.recordTicketDownload(ticketNumber, {
-        acceptanceStatusOK,
-        downloadFilename: prepared.downloadFilename,
-        rawDownloadFilename: downloadFilename,
-        ticketXmlContent: ticketXml,
-      });
+      if (persist === 'global') {
+        afSubmissionStorage.recordTicketDownload(ticketNumber, {
+          acceptanceStatusOK,
+          downloadFilename: prepared.downloadFilename,
+          rawDownloadFilename: downloadFilename,
+          ticketXmlContent: ticketXml,
+        });
+      }
 
       cleanupFiles([response.localPath]);
 
@@ -554,7 +619,9 @@ class AfService {
         isBinary: true,
         downloadFilename: prepared.downloadFilename,
         acceptanceStatusOK,
+        errorInfo,
         ticketXml,
+        documentBaseName,
         notReady: false,
         contentType: 'application/xml',
         filePath: prepared.xmlPath,
@@ -578,6 +645,8 @@ class AfService {
       isBinary: false,
       downloadFilename: null,
       acceptanceStatusOK: null,
+      errorInfo: null,
+      documentBaseName,
       notReady: allNotReady,
       ticketUrls,
       fetchedUrl: null,

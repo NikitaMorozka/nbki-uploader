@@ -259,11 +259,19 @@ class SubmissionStorageService {
       return null;
     }
 
+    const lowerRaw = rawFilename.toLowerCase();
+    const isEncrypted =
+      lowerRaw.endsWith('.enc') ||
+      lowerRaw.endsWith('.sig') ||
+      lowerRaw.endsWith('.p7m') ||
+      lowerRaw.endsWith('.p7e') ||
+      lowerRaw.endsWith('.p7s');
+
     return {
       filePath: rawPath,
       downloadFilename: zipFilename,
       rawDownloadFilename: rawFilename,
-      isEncrypted: rawFilename.toLowerCase().endsWith('.enc'),
+      isEncrypted,
       acceptanceStatusOK: ticket.acceptanceStatusOK,
       usedFallback: ticket.usedFallback,
       ticketXmlContent: ticket.ticketXmlContent || null,

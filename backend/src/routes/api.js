@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const config = require('../config');
 const logger = require('../logger');
 const fileStorage = require('../services/fileStorage');
@@ -9,9 +10,12 @@ const submissionStorage = require('../services/submissionStorage');
 const nbkiService = require('../services/nbkiService');
 const afService = require('../services/afService');
 const afSubmissionStorage = require('../services/afSubmissionStorage');
+const afWatchService = require('../services/afWatchService');
+const afJournalService = require('../services/afJournalService');
 const journalService = require('../services/journalService');
+const nbkiSettingsService = require('../services/nbkiSettingsService');
 const { buildTicketPollTargets } = require('../utils/filename');
-const { buildAfTicketPollTargets } = require('../utils/afFilename');
+const { buildAfTicketPollTargets, getAfDocumentBaseName } = require('../utils/afFilename');
 
 const router = express.Router();
 
@@ -38,7 +42,23 @@ const uploadAf = multer({
 
 let uploadJobRunning = false;
 
-async function runUploadJob(xmlPath, originalName, documentBaseName) {
+function createUploadJobDir(baseUploadDir) {
+  const jobId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const jobDir = path.join(baseUploadDir, 'jobs', jobId);
+  fs.mkdirSync(jobDir, { recursive: true });
+  return jobDir;
+}
+
+function cleanupUploadJobDir(jobDir) {
+  if (!jobDir) return;
+  try {
+    fs.rmSync(jobDir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+}
+
+async function runUploadJob(xmlPath, originalName, documentBaseName, jobDir) {
   uploadJobRunning = true;
 
   try {
@@ -78,13 +98,7 @@ async function runUploadJob(xmlPath, originalName, documentBaseName) {
     });
   } finally {
     uploadJobRunning = false;
-    try {
-      if (fs.existsSync(xmlPath)) {
-        fs.unlinkSync(xmlPath);
-      }
-    } catch {
-      // ignore
-    }
+    cleanupUploadJobDir(jobDir);
   }
 }
 
@@ -107,8 +121,9 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     }
 
     const documentBaseName = path.basename(originalName, path.extname(originalName));
+    const jobDir = createUploadJobDir(uploadDir);
     const tempPath = req.file.path;
-    const xmlPath = path.join(uploadDir, originalName);
+    const xmlPath = path.join(jobDir, originalName);
     if (tempPath !== xmlPath) {
       fs.renameSync(tempPath, xmlPath);
     }
@@ -131,7 +146,7 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     });
 
     setImmediate(() => {
-      runUploadJob(xmlPath, originalName, documentBaseName);
+      runUploadJob(xmlPath, originalName, documentBaseName, jobDir);
     });
   } catch (err) {
     next(err);
@@ -295,29 +310,8 @@ router.get('/af/search', (req, res) => {
     return res.status(400).json({ success: false, message: 'Укажите номер или имя XML' });
   }
 
-  const q = query.replace(/\.(xml|zst|zst.sig|zst.sig)$/i, '');
-  const journalRoot = path.join(config.afDataDir, 'journal');
-  if (!fs.existsSync(journalRoot)) {
-    return res.json({ success: true, query, count: 0, documents: [] });
-  }
-
-  const matches = [];
-  for (const year of fs.readdirSync(journalRoot)) {
-    const yearDir = path.join(journalRoot, year);
-    if (!fs.statSync(yearDir).isDirectory()) continue;
-
-    for (const name of fs.readdirSync(yearDir)) {
-      const docDir = path.join(yearDir, name);
-      if (!fs.statSync(docDir).isDirectory()) continue;
-      if (name.includes(q) || name === q) {
-        matches.push({ documentBaseName: name, year, dir: docDir });
-      }
-    }
-  }
-
-  const documents = matches
-    .sort((a, b) => a.documentBaseName.localeCompare(b.documentBaseName))
-    .map((m) => ({ documentBaseName: m.documentBaseName, year: m.year }));
+  const matches = afJournalService.findDocuments(query);
+  const documents = matches.map((m) => afJournalService.getDocumentSnapshot(m.documentBaseName, m.year));
 
   res.json({ success: true, query, count: documents.length, documents });
 });
@@ -366,7 +360,8 @@ router.post('/journal/refresh', async (req, res, next) => {
       });
     }
 
-    const uploadedFilename = `${documentBaseName}.zip.enc`;
+    const journal = journalService.getDocumentSnapshot(documentBaseName, match.year);
+    const uploadedFilename = journal.uploadedFilename;
     fileStorage.saveLastUploadedFile(uploadedFilename);
     submissionStorage.activateDocument({ documentBaseName, outputFilename: uploadedFilename });
     submissionStorage.resetTickets();
@@ -481,17 +476,130 @@ router.get('/config', (_req, res) => {
   });
 });
 
+// ===== Настройки НБКИ (сертификаты, адреса) =====
+
+router.get('/nbki/settings', (_req, res) => {
+  res.json({
+    success: true,
+    settings: nbkiSettingsService.getSettings(),
+    certificates: nbkiSettingsService.getCertificates(),
+  });
+});
+
+router.put('/nbki/settings', (req, res) => {
+  const { password, ...patch } = req.body || {};
+  if (!nbkiSettingsService.verifyPassword(password)) {
+    return res.status(401).json({ success: false, message: 'Неверный пароль' });
+  }
+  try {
+    const settings = nbkiSettingsService.updateSettings(patch);
+    res.json({ success: true, settings });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/nbki/settings/reset', (req, res) => {
+  const { password } = req.body || {};
+  if (!nbkiSettingsService.verifyPassword(password)) {
+    return res.status(401).json({ success: false, message: 'Неверный пароль' });
+  }
+  const settings = nbkiSettingsService.resetToDefaults();
+  res.json({ success: true, settings });
+});
+
+router.get('/af/watch/status', (_req, res) => {
+  res.json({
+    success: true,
+    status: afWatchService.getStatus(),
+  });
+});
+
+router.post('/af/watch/cancel', (req, res) => {
+  const documentBaseName = String(req.body?.documentBaseName || '').trim();
+  if (!documentBaseName) {
+    return res.status(400).json({ success: false, message: 'Укажите documentBaseName' });
+  }
+
+  const result = afWatchService.cancelDocument(documentBaseName);
+  if (!result.success) {
+    return res.status(404).json({
+      success: false,
+      message: 'Документ сейчас не в очереди автообработки (уже завершён или не обрабатывается)',
+    });
+  }
+
+  res.json({
+    success: true,
+    message: 'Отмена запрошена — обработка остановится в течение нескольких секунд',
+  });
+});
+
+router.get('/af/history', (req, res) => {
+  try {
+    const fromRaw = req.query.from ? Number(req.query.from) || Date.parse(req.query.from) : null;
+    const toRaw = req.query.to ? Number(req.query.to) || Date.parse(req.query.to) : null;
+
+    if (fromRaw && toRaw) {
+      const documents = afJournalService.listDocuments({ from: fromRaw, to: toRaw });
+      return res.json({ success: true, from: fromRaw, to: toRaw, count: documents.length, documents });
+    }
+
+    const period = String(req.query.period || '24h').trim();
+    const periods = {
+      '30m': 30 * 60 * 1000,
+      '2h': 2 * 60 * 60 * 1000,
+      '24h': 24 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+    };
+    const periodMs = periods[period] || periods['24h'];
+    const documents = afJournalService.getRecentDocuments(periodMs);
+    res.json({ success: true, period, count: documents.length, documents });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/af/journal/download', (req, res, next) => {
+  try {
+    const documentBaseName = String(req.query.documentBaseName || '').trim();
+    const year = String(req.query.year || new Date().getFullYear());
+    if (!documentBaseName) {
+      return res.status(400).json({ success: false, message: 'Укажите documentBaseName' });
+    }
+    const archive = afJournalService.createDocumentArchive(documentBaseName, year);
+    res.json({
+      success: true,
+      documentBaseName,
+      year,
+      downloadFilename: archive.downloadFilename,
+      contentType: 'application/zip',
+      fileData: archive.buffer.toString('base64'),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ===== AF Page — отправка информации о мошенничестве =====
 
 let afUploadJobRunning = false;
 
-async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
+async function runAfUploadJob(xmlPath, originalName, documentBaseName, jobDir) {
   afUploadJobRunning = true;
+  const year = new Date().getFullYear();
 
   try {
     afSubmissionStorage.updateUpload({
       phase: 'processing',
       message: 'Сжатие zstd, подпись CAdES-T и отправка…',
+      error: null,
+    });
+    // Дублируем статус по документу в журнал, чтобы ручная отправка тоже была видна в «Истории AF»
+    afJournalService.writeStatus(documentBaseName, year, {
+      source: 'manual',
+      phase: 'processing',
+      originalName,
       error: null,
     });
 
@@ -516,6 +624,13 @@ async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
       error: result.success ? null : (result.body || result.statusText),
     });
 
+    afJournalService.writeStatus(documentBaseName, year, {
+      phase: result.success ? 'waiting_ticket1' : 'upload_failed',
+      uploadedAt: result.success ? new Date().toISOString() : null,
+      uploadedFilename: result.outputFilename || null,
+      error: result.success ? null : (result.body || result.statusText),
+    });
+
     logger.info('AF: фоновая отправка завершена', {
       documentBaseName,
       success: result.success,
@@ -529,15 +644,13 @@ async function runAfUploadJob(xmlPath, originalName, documentBaseName) {
       uploadSuccess: false,
       error: err.message,
     });
+    afJournalService.writeStatus(documentBaseName, year, {
+      phase: 'error',
+      error: err.message,
+    });
   } finally {
     afUploadJobRunning = false;
-    try {
-      if (fs.existsSync(xmlPath)) {
-        fs.unlinkSync(xmlPath);
-      }
-    } catch {
-      // ignore
-    }
+    cleanupUploadJobDir(jobDir);
   }
 }
 
@@ -569,8 +682,9 @@ router.post('/af/upload', uploadAf.single('file'), async (req, res, next) => {
     }
 
     const documentBaseName = path.basename(originalName, path.extname(originalName));
+    const jobDir = createUploadJobDir(afUploadDir);
     const tempPath = req.file.path;
-    const xmlPath = path.join(afUploadDir, originalName);
+    const xmlPath = path.join(jobDir, originalName);
     if (tempPath !== xmlPath) {
       fs.renameSync(tempPath, xmlPath);
     }
@@ -593,7 +707,7 @@ router.post('/af/upload', uploadAf.single('file'), async (req, res, next) => {
     });
 
     setImmediate(() => {
-      runAfUploadJob(xmlPath, originalName, documentBaseName);
+      runAfUploadJob(xmlPath, originalName, documentBaseName, jobDir);
     });
   } catch (err) {
     next(err);
@@ -675,6 +789,30 @@ router.get('/af/ticket/:number', async (req, res, next) => {
 
     const result = await afService.fetchTicket(lastFile, ticketNumber);
 
+    if (result.status === 200 && !result.notReady) {
+      // Дублируем результат в журнал документа, чтобы ручная отправка была видна в «Истории AF»
+      const documentBaseName = getAfDocumentBaseName(lastFile);
+      const ticketPatch = {
+        receivedAt: new Date().toISOString(),
+        acceptanceStatusOK: result.acceptanceStatusOK ?? null,
+        ticketXmlContent: result.ticketXml ?? null,
+      };
+      if (ticketNumber === 1) {
+        ticketPatch.errorCode = result.errorInfo?.errorCode ?? null;
+        ticketPatch.errorMessage = result.errorInfo?.errorMessage ?? null;
+      }
+      afJournalService.writeStatus(documentBaseName, new Date().getFullYear(), {
+        source: 'manual',
+        phase:
+          ticketNumber === 1
+            ? result.errorInfo?.hasError
+              ? 'ticket1_error'
+              : 'ticket1_ok'
+            : 'ticket2_ok',
+        [`ticket${ticketNumber}`]: ticketPatch,
+      });
+    }
+
     const payload = {
       success: result.status === 200,
       status: result.status,
@@ -688,6 +826,7 @@ router.get('/af/ticket/:number', async (req, res, next) => {
       ticketNumber,
       filename: lastFile,
       acceptanceStatusOK: result.acceptanceStatusOK,
+      errorInfo: result.errorInfo ?? null,
       notReady: result.notReady,
       submission: afSubmissionStorage.getState(),
       ticketUrls: result.ticketUrls,
@@ -796,7 +935,7 @@ router.get('/af/config', (_req, res) => {
   );
   const exampleSigPath = lastFile
     ? path.join(config.afDataDir, 'uploads', lastFile)
-    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.zst.sig');
+    : path.join(config.afDataDir, 'uploads', 'DOCUMENT.ZST.SIG');
 
   res.json({
     success: true,
@@ -814,7 +953,7 @@ router.get('/af/config', (_req, res) => {
       cert: config.nbkiCurlCprocspCert || null,
       exampleCommand: lastFile
         ? afService.formatUploadCommand(exampleSigPath, lastFile)
-        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.zst.sig'),
+        : afService.formatUploadCommand(exampleSigPath, 'DOCUMENT.ZST.SIG'),
       lastUploadedFile: lastFile,
     },
   });

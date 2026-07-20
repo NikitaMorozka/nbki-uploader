@@ -39,8 +39,8 @@ NBKI_UPLOAD_PATHNM=uploadGUTDF
   NBKI_CURL_CPROCSP_CERT — thumbprint клиентского сертификата
   NBKI_CURL_CPROCSP_INSECURE=true — --insecure
 
-Подпись/шифрование XML (CryptoArm):
-  SIGN_CERT, ENCRYPT_CERT, CRYPTOARM_BIN, TSP_URL
+Подпись/шифрование XML (cryptcp):
+  SIGN_CERT, ENCRYPT_CERT, CRYPTCP_BIN, TSP_URL
 
 Расшифровка тикетов:
   CRYPTCP_BIN, DECRYPT_THUMBPRINT`,

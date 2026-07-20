@@ -11,7 +11,24 @@ const { buildTicketFilenames, buildTicketUrls, buildTicketPollTargets } = requir
 const { hasAcceptanceStatusOK, extractTicketXml } = require('../utils/parseTicketXml');
 
 function runCommand(command, args, cwd) {
-  logger.info('Выполнение команды', { command, args, cwd });
+  const commandText = `${command} ${args.join(' ')}`;
+  
+  // Enhanced logging for cryptoarm commands
+  let debugInfo = { command, cwd };
+  if (command.includes('cryptoarm') || command.includes('cryptcp')) {
+    // Log certificate parameters with hex dump for debugging hidden characters
+    debugInfo.argsWithHex = args.map((arg, idx) => {
+      if (arg === '--cert' || arg === '--encrypt' || arg === '-thumbprint') {
+        const nextArg = args[idx + 1];
+        if (nextArg && nextArg.match(/^[0-9A-Fa-f]+$/)) {
+          return `${arg}/${nextArg} (hex: ${Buffer.from(nextArg).toString('hex')})`;
+        }
+      }
+      return arg;
+    }).filter(Boolean);
+  }
+  
+  logger.info('Выполнение команды', debugInfo);
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
@@ -19,19 +36,29 @@ function runCommand(command, args, cwd) {
     timeout: config.commandTimeoutMs,
   });
 
+  const stderr = String(result.stderr || '').trim();
+  const stdout = String(result.stdout || '').trim();
+
   if (result.error) {
-    throw new Error(`Команда не выполнена: ${result.error.message}`);
+    if (result.error.code === 'ETIMEDOUT' || result.signal === 'SIGTERM') {
+      throw new Error(
+        `Команда ${commandText} не выполнена: превышено время ожидания ${config.commandTimeoutMs} мс.` +
+          (stderr || stdout ? ` ${stderr || stdout}` : '')
+      );
+    }
+    throw new Error(`Команда ${commandText} не выполнена: ${result.error.message}. ${stderr || stdout}`);
   }
 
-  if (result.status !== 0) {
-    const stderr = String(result.stderr || '').trim();
-    const stdout = String(result.stdout || '').trim();
-    throw new Error(
-      `Команда ${command} ${args.join(' ')} завершилась с кодом ${result.status}. ${stderr || stdout}`
-    );
+  if (result.status !== 0 || result.signal) {
+    const exitInfo = result.signal
+      ? `завершена сигналом ${result.signal}`
+      : result.status !== null
+      ? `завершилась с кодом ${result.status}`
+      : 'завершилась по неизвестной причине';
+    throw new Error(`Команда ${commandText} ${exitInfo}. ${stderr || stdout}`);
   }
 
-  return String(result.stdout || '').trim();
+  return stdout;
 }
 
 function cleanupFiles(files) {
@@ -44,6 +71,37 @@ function cleanupFiles(files) {
       logger.warn('Не удалось удалить временный файл', { file, error: err.message });
     }
   }
+}
+
+function firstExistingFile(files) {
+  return files.find((file) => file && fs.existsSync(file)) || null;
+}
+
+function listDirectoryFiles(dir) {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch (err) {
+    logger.warn('Не удалось прочитать содержимое директории', { dir, error: err.message });
+    return [];
+  }
+}
+
+function logCryptoProDirectoryContents(workDir, message) {
+  const files = listDirectoryFiles(workDir);
+  logger.info('CryptoPro: содержимое рабочей директории', { message, workDir, files });
+}
+
+function moveCryptoProOutput(candidates, targetPath, errorMessage) {
+  const sourcePath = firstExistingFile(candidates);
+  if (!sourcePath) {
+    logCryptoProDirectoryContents(path.dirname(targetPath), 'не найдено ожидаемого выхода cryptcp');
+    throw new Error(errorMessage);
+  }
+  if (sourcePath !== targetPath) {
+    cleanupFiles([targetPath]);
+    fs.renameSync(sourcePath, targetPath);
+  }
+  return targetPath;
 }
 
 function appendCurlCprocspTlsArgs(args) {
@@ -153,8 +211,10 @@ function runCurlCprocspDownload(url, outputPath) {
 }
 
 function getDecryptedFilename(filename) {
-  if (filename.toLowerCase().endsWith('.enc')) {
-    return filename.slice(0, -4);
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.enc')) return filename.slice(0, -4);
+  if (lower.endsWith('.sig') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s')) {
+    return filename.slice(0, filename.lastIndexOf('.'));
   }
   return filename;
 }
@@ -184,7 +244,9 @@ function prepareTicketDownload(rawPath, rawFilename, ticketNumber = null) {
     throw new Error(`Файл не найден: ${rawPathResolved}`);
   }
 
-  if (!rawFilename.toLowerCase().endsWith('.enc')) {
+  const lower = rawFilename.toLowerCase();
+  const isEncrypted = lower.endsWith('.enc') || lower.endsWith('.sig') || lower.endsWith('.p7m') || lower.endsWith('.p7e') || lower.endsWith('.p7s');
+  if (!isEncrypted) {
     const buffer = fs.readFileSync(rawPathResolved);
     return {
       buffer,
@@ -249,29 +311,75 @@ class NbkiService {
     const xmlPathResolved = path.resolve(xmlPath);
     const baseName = path.basename(originalName, path.extname(originalName));
     const sigPath = path.join(workDir, `${baseName}.xml.sig`);
+    const xmlSgnPath = path.join(workDir, `${baseName}.xml.sgn`);
+    const xmlSigPath = path.join(workDir, `${baseName}.xml.SIG`);
+    const xmlP7sPath = path.join(workDir, `${baseName}.xml.p7s`);
     const zipPath = path.join(workDir, `${baseName}.zip`);
-    const encPath = path.join(workDir, `${baseName}.zip.enc`);
+    const p7ePath = path.join(workDir, `${baseName}.zip.p7e`);
+    const p7mPath = path.join(workDir, `${baseName}.zip.p7m`);
+    const zipP7sPath = path.join(workDir, `${baseName}.zip.p7s`);
+    const zipSigPath = path.join(workDir, `${baseName}.zip.sig`);
+    const encPath = path.join(workDir, `${baseName}.zip.enc`); // расширение по требованиям НБКИ (п.1: "Расширение итогового файла: .zip.enc")
 
-    runCommand(config.cryptoArmBin, [
-      'sign',
-      '--cert', config.signCert,
-      '--standard', 'CAdES-T',
-      '--tsp', config.tspUrl,
-      '--enc', 'DER',
-      '--ext', 'sig',
-      '--detached',
-      '--source-file', xmlPathResolved,
+    // cleanup old artifacts
+    cleanupFiles([sigPath, xmlSgnPath, xmlSigPath, xmlP7sPath, zipPath, p7ePath, p7mPath, zipP7sPath, zipSigPath, encPath]);
+
+    // Step 1: sign (detached) — include chain with -cert as in the shell script
+    runCommand(config.cryptcpBin, [
+      '-signf',
+      '-detach',
+      '-der',
+      '-cert',
+      '-thumbprint',
+      config.signCert,
+      xmlPathResolved,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -signf');
 
+    // Normalize signature outputs
+    moveCryptoProOutput([
+      xmlSgnPath,
+      sigPath,
+      xmlSigPath,
+      xmlP7sPath,
+    ],
+    sigPath,
+    `cryptcp не создал файл подписи: ожидался ${xmlSgnPath} или ${sigPath}`
+    );
+
+    // Step 2: create zip
     runCommand(config.zipCommand, ['-j', zipPath, xmlPathResolved, sigPath], workDir);
 
-    runCommand(config.cryptoArmBin, [
-      'encrypt',
-      '--cert', config.encryptCert,
-      '--enc', 'DER',
-      '--ext', 'enc',
-      '--source-file', zipPath,
+    // Step 3: encrypt the zip
+    runCommand(config.cryptcpBin, [
+      '-encrf',
+      '-der',
+      '-thumbprint',
+      config.encryptCert,
+      zipPath,
     ], workDir);
+    logCryptoProDirectoryContents(workDir, 'после cryptcp -encrf');
+
+    // Normalize encrypted output to .zip.enc (prefer .zip.enc > .zip.p7m > .zip.p7e > .zip.p7s > .zip.sig)
+    const encSource = firstExistingFile([encPath, p7mPath, p7ePath, zipP7sPath, zipSigPath]);
+    if (!encSource) {
+      logCryptoProDirectoryContents(workDir, 'не найден зашифрованный файл после cryptcp -encrf');
+      throw new Error(`cryptcp не создал зашифрованный файл: ожидался ${p7ePath} или ${p7mPath}`);
+    }
+    if (encSource !== encPath) {
+      cleanupFiles([encPath]);
+      fs.renameSync(encSource, encPath);
+    }
+
+    // Step 4: write history file (per script behavior)
+    try {
+      fs.writeFileSync(path.join(workDir, 'history.txt'), path.basename(encPath), { encoding: 'utf8' });
+    } catch (err) {
+      logger.warn('Не удалось записать history.txt', { workDir, error: err.message });
+    }
+
+    // cleanup temporary signature only; keep zip until journal saves it
+    cleanupFiles([sigPath]);
 
     return { sigPath, zipPath, encPath };
   }
@@ -473,7 +581,7 @@ class NbkiService {
 
       const state = submissionStorage.getState();
       const documentBaseName =
-        state?.documentBaseName || uploadedFilename.replace(/\.zip\.enc$/i, '');
+        state?.documentBaseName || uploadedFilename.replace(/\.zip\.(enc|p7m|sig)$/i, '');
       if (documentBaseName) {
         journalService.saveTicketZip(documentBaseName, ticketNumber, prepared.buffer);
       }
@@ -579,15 +687,16 @@ class NbkiService {
     return formatCurlCprocspUploadCommand(url, encPath);
   }
 
-  async refreshJournalTickets(documentBaseName, year) {
-    const uploadedFilename = `${documentBaseName}.zip.enc`;
+  async refreshJournalTickets(documentBaseName, year, uploadedFilename = null) {
+    const filename =
+      uploadedFilename || journalService.getDocumentSnapshot(documentBaseName, year).uploadedFilename;
     const [result1, result2] = await Promise.all([
-      this.fetchTicket(uploadedFilename, 1),
-      this.fetchTicket(uploadedFilename, 2),
+      this.fetchTicket(filename, 1),
+      this.fetchTicket(filename, 2),
     ]);
 
     return {
-      uploadedFilename,
+      uploadedFilename: filename,
       results: {
         1: result1,
         2: result2,

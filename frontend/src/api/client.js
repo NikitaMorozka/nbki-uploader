@@ -125,6 +125,21 @@ export async function getConfig() {
   return data;
 }
 
+export async function getNbkiSettings() {
+  const { data } = await api.get('/nbki/settings');
+  return data;
+}
+
+export async function updateNbkiSettings(patch) {
+  const { data } = await api.put('/nbki/settings', patch);
+  return data;
+}
+
+export async function resetNbkiSettings(password) {
+  const { data } = await api.post('/nbki/settings/reset', { password });
+  return data;
+}
+
 export async function searchJournal(query) {
   const { data } = await api.get('/journal/search', { params: { q: query } });
   return data;
@@ -232,6 +247,29 @@ export async function getConfigAf() {
 
 export async function searchAfJournal(query) {
   const { data } = await api.get('/af/search', { params: { q: query } });
+  return data;
+}
+
+export async function getAfWatchStatus() {
+  const { data } = await api.get('/af/watch/status');
+  return data;
+}
+
+export async function getAfHistory(params = { period: '24h' }) {
+  const query = params.from && params.to ? { from: params.from, to: params.to } : { period: params.period || '24h' };
+  const { data } = await api.get('/af/history', { params: query });
+  return data;
+}
+
+export async function downloadAfJournal(documentBaseName, year) {
+  const { data } = await api.get('/af/journal/download', {
+    params: { documentBaseName, year },
+  });
+  return data;
+}
+
+export async function cancelAfWatchJob(documentBaseName) {
+  const { data } = await api.post('/af/watch/cancel', { documentBaseName });
   return data;
 }
 

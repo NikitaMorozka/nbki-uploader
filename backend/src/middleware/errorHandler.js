@@ -66,6 +66,13 @@ function errorHandler(err, req, res, _next) {
     payload.status = 0;
   }
 
+  if (rawMessage.includes('SIGSEGV')) {
+    payload.message =
+      'Криптопро/cryptcp аварийно завершился сигналом SIGSEGV. ' +
+      'Проверьте корректность параметров и идентификатора сертификата, особенно на наличие невидимых символов в SIGN_CERT.';
+    payload.status = 0;
+  }
+
   if (rawMessage.includes('КриптоПро') || rawMessage.includes('curl с поддержкой ГОСТ')) {
     payload.message = rawMessage;
     payload.status = 0;
