@@ -185,6 +185,7 @@ const config = {
   afWatchIntervalMs: parseInt(process.env.AF_WATCH_INTERVAL_MS || '60000', 10),
   afWatchMaxConcurrentJobs: parseInt(process.env.AF_WATCH_MAX_CONCURRENT_JOBS || '3', 10),
   afWatchStableDelayMs: parseInt(process.env.AF_WATCH_STABLE_DELAY_MS || '5000', 10),
+  nbkiSettingsPassword: sanitizeEnvValue(process.env.NBKI_SETTINGS_PASSWORD, 'Awekocd0'),
 };
 
 module.exports = config;

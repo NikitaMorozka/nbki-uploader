@@ -487,15 +487,23 @@ router.get('/nbki/settings', (_req, res) => {
 });
 
 router.put('/nbki/settings', (req, res) => {
+  const { password, ...patch } = req.body || {};
+  if (!nbkiSettingsService.verifyPassword(password)) {
+    return res.status(401).json({ success: false, message: 'Неверный пароль' });
+  }
   try {
-    const settings = nbkiSettingsService.updateSettings(req.body || {});
+    const settings = nbkiSettingsService.updateSettings(patch);
     res.json({ success: true, settings });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
 });
 
-router.post('/nbki/settings/reset', (_req, res) => {
+router.post('/nbki/settings/reset', (req, res) => {
+  const { password } = req.body || {};
+  if (!nbkiSettingsService.verifyPassword(password)) {
+    return res.status(401).json({ success: false, message: 'Неверный пароль' });
+  }
   const settings = nbkiSettingsService.resetToDefaults();
   res.json({ success: true, settings });
 });

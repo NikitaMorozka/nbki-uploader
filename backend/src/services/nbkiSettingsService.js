@@ -60,6 +60,11 @@ class NbkiSettingsService {
     return config.getCertmgrCertificates();
   }
 
+  /** Пароль на изменение настроек — задаётся NBKI_SETTINGS_PASSWORD в .env */
+  verifyPassword(password) {
+    return typeof password === 'string' && password.length > 0 && password === config.nbkiSettingsPassword;
+  }
+
   updateSettings(patch = {}) {
     const normalized = {};
 

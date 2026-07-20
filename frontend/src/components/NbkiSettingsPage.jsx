@@ -3,16 +3,25 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Autocomplete,
+  Avatar,
   Box,
   Button,
   Card,
   CardContent,
+  Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Divider,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
+import SettingsIcon from '@mui/icons-material/Settings';
+import LockIcon from '@mui/icons-material/Lock';
 import SaveIcon from '@mui/icons-material/Save';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import { getNbkiSettings, updateNbkiSettings, resetNbkiSettings, parseApiError } from '../api/client';
@@ -75,10 +84,72 @@ function CertificateField({ label, value, onChange, options, helperText }) {
   );
 }
 
+/** Диалог подтверждения паролем — гейт на сохранение/сброс настроек */
+function PasswordDialog({ open, actionLabel, pending, error, onConfirm, onClose }) {
+  const [password, setPassword] = useState('');
+
+  useEffect(() => {
+    if (open) setPassword('');
+  }, [open]);
+
+  const handleConfirm = () => {
+    if (!password) return;
+    onConfirm(password);
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <LockIcon color="primary" fontSize="small" />
+          <span>Подтверждение паролем</span>
+        </Stack>
+      </DialogTitle>
+      <DialogContent>
+        <DialogContentText sx={{ mb: 2 }}>
+          Введите пароль, чтобы {actionLabel}.
+        </DialogContentText>
+        <TextField
+          autoFocus
+          fullWidth
+          size="small"
+          type="password"
+          label="Пароль"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') handleConfirm();
+          }}
+        />
+        {error && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {error}
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={pending}>
+          Отмена
+        </Button>
+        <Button
+          variant="contained"
+          onClick={handleConfirm}
+          disabled={pending || !password}
+          startIcon={pending ? <CircularProgress size={16} color="inherit" /> : null}
+        >
+          Подтвердить
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 export default function NbkiSettingsPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY_FORM);
   const [message, setMessage] = useState(null);
+  const [dialogAction, setDialogAction] = useState(null); // 'save' | 'reset' | null
+  const [dialogError, setDialogError] = useState(null);
   const initialized = useRef(false);
 
   const { data, isLoading, error: loadError } = useQuery({
@@ -101,9 +172,10 @@ export default function NbkiSettingsPage() {
       setForm(settingsToForm(result.settings));
       setMessage({ severity: 'success', text: 'Настройки сохранены и применены' });
       queryClient.setQueryData(['nbki-settings'], (prev) => ({ ...prev, settings: result.settings }));
+      setDialogAction(null);
     },
     onError: (err) => {
-      setMessage({ severity: 'error', text: parseApiError(err).message });
+      setDialogError(parseApiError(err).message);
     },
   });
 
@@ -113,9 +185,10 @@ export default function NbkiSettingsPage() {
       setForm(settingsToForm(result.settings));
       setMessage({ severity: 'success', text: 'Настройки сброшены к значениям из .env' });
       queryClient.setQueryData(['nbki-settings'], (prev) => ({ ...prev, settings: result.settings }));
+      setDialogAction(null);
     },
     onError: (err) => {
-      setMessage({ severity: 'error', text: parseApiError(err).message });
+      setDialogError(parseApiError(err).message);
     },
   });
 
@@ -125,17 +198,24 @@ export default function NbkiSettingsPage() {
 
   const handleTextField = (field) => (event) => handleField(field)(event.target.value);
 
-  const handleSave = () => {
+  const openDialog = (action) => {
     setMessage(null);
-    updateMutation.mutate(form);
+    setDialogError(null);
+    setDialogAction(action);
   };
 
-  const handleReset = () => {
-    if (!window.confirm('Сбросить настройки НБКИ к значениям из .env? Сохранённые вручную значения будут удалены.')) {
-      return;
+  const closeDialog = () => {
+    setDialogAction(null);
+    setDialogError(null);
+  };
+
+  const handleConfirmDialog = (password) => {
+    setDialogError(null);
+    if (dialogAction === 'save') {
+      updateMutation.mutate({ ...form, password });
+    } else if (dialogAction === 'reset') {
+      resetMutation.mutate(password);
     }
-    setMessage(null);
-    resetMutation.mutate();
   };
 
   if (isLoading) {
@@ -146,6 +226,8 @@ export default function NbkiSettingsPage() {
     );
   }
 
+  const pending = updateMutation.isPending || resetMutation.isPending;
+
   return (
     <Stack spacing={3}>
       {loadError && (
@@ -154,12 +236,21 @@ export default function NbkiSettingsPage() {
 
       <Card>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
-            Настройки НБКИ
-          </Typography>
+          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
+            <Avatar sx={{ bgcolor: 'primary.main' }}>
+              <SettingsIcon />
+            </Avatar>
+            <Box sx={{ flexGrow: 1 }}>
+              <Typography variant="h6">Настройки НБКИ</Typography>
+              <Typography variant="body2" color="text.secondary">
+                Сертификаты и адреса для обычной отправки в НБКИ
+              </Typography>
+            </Box>
+            <Chip icon={<LockIcon />} label="Изменение защищено паролем" size="small" color="primary" variant="outlined" />
+          </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Сертификаты и адреса для обычной отправки в НБКИ. Изменения применяются сразу,
-            без перезапуска сервера, и сохраняются между перезапусками.
+            Изменения применяются сразу, без перезапуска сервера, и сохраняются между
+            перезапусками.
           </Typography>
 
           <Typography variant="subtitle2" gutterBottom>
@@ -256,24 +347,33 @@ export default function NbkiSettingsPage() {
           <Stack direction="row" spacing={2} sx={{ mt: 3 }}>
             <Button
               variant="contained"
-              startIcon={updateMutation.isPending ? <CircularProgress size={18} color="inherit" /> : <SaveIcon />}
-              onClick={handleSave}
-              disabled={updateMutation.isPending}
+              startIcon={<SaveIcon />}
+              onClick={() => openDialog('save')}
+              disabled={pending}
             >
               Сохранить
             </Button>
             <Button
               variant="outlined"
               color="warning"
-              startIcon={resetMutation.isPending ? <CircularProgress size={18} color="inherit" /> : <RestartAltIcon />}
-              onClick={handleReset}
-              disabled={resetMutation.isPending}
+              startIcon={<RestartAltIcon />}
+              onClick={() => openDialog('reset')}
+              disabled={pending}
             >
               Сбросить к .env
             </Button>
           </Stack>
         </CardContent>
       </Card>
+
+      <PasswordDialog
+        open={dialogAction !== null}
+        actionLabel={dialogAction === 'reset' ? 'сбросить настройки к значениям из .env' : 'сохранить настройки'}
+        pending={pending}
+        error={dialogError}
+        onConfirm={handleConfirmDialog}
+        onClose={closeDialog}
+      />
     </Stack>
   );
 }

@@ -135,8 +135,8 @@ export async function updateNbkiSettings(patch) {
   return data;
 }
 
-export async function resetNbkiSettings() {
-  const { data } = await api.post('/nbki/settings/reset');
+export async function resetNbkiSettings(password) {
+  const { data } = await api.post('/nbki/settings/reset', { password });
   return data;
 }
 

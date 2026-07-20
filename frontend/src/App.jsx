@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Container, Box, Typography, Tabs, Tab } from '@mui/material';
+import SettingsIcon from '@mui/icons-material/Settings';
 import MainPage from './components/MainPage';
 import FraudPage from './components/FraudPage';
 import AfHistoryPage from './components/AfHistoryPage';
@@ -41,7 +42,19 @@ export default function App() {
               <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
               <Tab value="fraud" label="Отправка информации о мошенничестве" />
               <Tab value="af-history" label="История AF" />
-              <Tab value="nbki-settings" label="Настройки НБКИ" />
+              <Tab
+                value="nbki-settings"
+                label="Настройки НБКИ"
+                icon={
+                  <SettingsIcon
+                    className="settings-gear"
+                    fontSize="small"
+                    sx={{ transition: 'transform 0.4s ease' }}
+                  />
+                }
+                iconPosition="start"
+                sx={{ '&:hover .settings-gear': { transform: 'rotate(90deg)' } }}
+              />
             </Tabs>
           </Box>
         </Container>
