@@ -3,6 +3,7 @@ import { Container, Box, Typography, Tabs, Tab } from '@mui/material';
 import MainPage from './components/MainPage';
 import FraudPage from './components/FraudPage';
 import AfHistoryPage from './components/AfHistoryPage';
+import NbkiSettingsPage from './components/NbkiSettingsPage';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState('main');
@@ -40,6 +41,7 @@ export default function App() {
               <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
               <Tab value="fraud" label="Отправка информации о мошенничестве" />
               <Tab value="af-history" label="История AF" />
+              <Tab value="nbki-settings" label="Настройки НБКИ" />
             </Tabs>
           </Box>
         </Container>
@@ -54,6 +56,9 @@ export default function App() {
         </Box>
         <Box sx={{ display: currentPage === 'af-history' ? 'block' : 'none' }}>
           <AfHistoryPage />
+        </Box>
+        <Box sx={{ display: currentPage === 'nbki-settings' ? 'block' : 'none' }}>
+          <NbkiSettingsPage />
         </Box>
       </Container>
     </Box>

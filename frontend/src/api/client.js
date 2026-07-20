@@ -125,6 +125,21 @@ export async function getConfig() {
   return data;
 }
 
+export async function getNbkiSettings() {
+  const { data } = await api.get('/nbki/settings');
+  return data;
+}
+
+export async function updateNbkiSettings(patch) {
+  const { data } = await api.put('/nbki/settings', patch);
+  return data;
+}
+
+export async function resetNbkiSettings() {
+  const { data } = await api.post('/nbki/settings/reset');
+  return data;
+}
+
 export async function searchJournal(query) {
   const { data } = await api.get('/journal/search', { params: { q: query } });
   return data;

@@ -13,6 +13,7 @@ const afSubmissionStorage = require('../services/afSubmissionStorage');
 const afWatchService = require('../services/afWatchService');
 const afJournalService = require('../services/afJournalService');
 const journalService = require('../services/journalService');
+const nbkiSettingsService = require('../services/nbkiSettingsService');
 const { buildTicketPollTargets } = require('../utils/filename');
 const { buildAfTicketPollTargets, getAfDocumentBaseName } = require('../utils/afFilename');
 
@@ -473,6 +474,30 @@ router.get('/config', (_req, res) => {
       lastUploadedFile: lastFile,
     },
   });
+});
+
+// ===== Настройки НБКИ (сертификаты, адреса) =====
+
+router.get('/nbki/settings', (_req, res) => {
+  res.json({
+    success: true,
+    settings: nbkiSettingsService.getSettings(),
+    certificates: nbkiSettingsService.getCertificates(),
+  });
+});
+
+router.put('/nbki/settings', (req, res) => {
+  try {
+    const settings = nbkiSettingsService.updateSettings(req.body || {});
+    res.json({ success: true, settings });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/nbki/settings/reset', (_req, res) => {
+  const settings = nbkiSettingsService.resetToDefaults();
+  res.json({ success: true, settings });
 });
 
 router.get('/af/watch/status', (_req, res) => {

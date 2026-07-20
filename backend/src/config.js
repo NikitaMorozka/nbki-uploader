@@ -188,3 +188,10 @@ const config = {
 };
 
 module.exports = config;
+
+// Хелперы переиспользуются страницей настроек НБКИ (backend/src/services/nbkiSettingsService.js)
+// для нормализации значений, введённых через UI, так же, как это делается для .env.
+module.exports.normalizeThumbprint = normalizeThumbprint;
+module.exports.resolveCertificateThumbprint = resolveCertificateThumbprint;
+module.exports.getCertmgrCertificates = getCertmgrCertificates;
+module.exports.parseListEnv = parseListEnv;

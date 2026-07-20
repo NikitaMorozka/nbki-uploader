@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const config = require('./config');
 const logger = require('./logger');
+require('./services/nbkiSettingsService'); // применяет сохранённые настройки НБКИ поверх .env до старта сервера
 const apiRoutes = require('./routes/api');
 const errorHandler = require('./middleware/errorHandler');
 const afWatchService = require('./services/afWatchService');
