@@ -350,7 +350,7 @@ export default function MainPage({ active = true }) {
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
         <UploadSection
-          title="ОТПРАВКА В НБКИ"
+          title="Отправка НБКИ"
           selectedFile={selectedFile}
           onFileSelect={handleFileSelect}
           onUpload={handleUpload}
