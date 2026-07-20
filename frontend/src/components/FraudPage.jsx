@@ -329,7 +329,7 @@ export default function FraudPage({ active = true }) {
       <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
       <UploadSection
-        title="ТЕСТОВАЯ Отправка информации о мошеничестве"
+        title="Отправка информации о мошенничестве"
         uploadButtonLabel="Отправить"
         uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
         successMessage="Файл успешно отправлен"

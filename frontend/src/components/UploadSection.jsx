@@ -12,7 +12,7 @@ import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import SendIcon from '@mui/icons-material/Send';
 
 export default function UploadSection({
-  title = 'ТЕСТОВАЯ ОТПРАВКА НБКИ',
+  title = 'ОТПРАВКА В НБКИ',
   uploadButtonLabel = 'Отправка в БКИ',
   uploadingMessage = 'Подпись, шифрование и отправка в НБКИ…',
   successMessage = 'Файл успешно отправлен',
