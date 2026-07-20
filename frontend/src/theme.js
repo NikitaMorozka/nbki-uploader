@@ -3,11 +3,11 @@ import { createTheme } from '@mui/material/styles';
 const theme = createTheme({
   palette: {
     mode: 'light',
-    primary: { main: '#1a237e', light: '#534bae', dark: '#000051' },
+    primary: { main: '#c41c1c', light: '#e53935', dark: '#7f0a0a' },
     secondary: { main: '#00838f', light: '#4fb3bf', dark: '#005662' },
     success: { main: '#2e7d32' },
     warning: { main: '#ed6c02' },
-    error: { main: '#c62828' },
+    error: { main: '#c41c1c' },
     background: { default: '#eef2ff', paper: '#ffffff' },
   },
   typography: {
@@ -25,8 +25,8 @@ const theme = createTheme({
     MuiCard: {
       styleOverrides: {
         root: {
-          boxShadow: '0 8px 32px rgba(26, 35, 126, 0.08)',
-          border: '1px solid rgba(26, 35, 126, 0.06)',
+          boxShadow: '0 8px 32px rgba(196, 28, 28, 0.08)',
+          border: '1px solid rgba(196, 28, 28, 0.06)',
         },
       },
     },

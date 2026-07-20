@@ -13,21 +13,29 @@ export default function App() {
     <Box
       sx={{
         minHeight: '100vh',
-        background: 'linear-gradient(160deg, #eef2ff 0%, #f3e5f5 45%, #e0f7fa 100%)',
+        background: 'linear-gradient(160deg, #fff5f5 0%, #ffe0e0 45%, #fff0f0 100%)',
       }}
     >
       <Box
         sx={{
-          background: 'linear-gradient(135deg, #1a237e 0%, #00838f 100%)',
+          background: 'linear-gradient(135deg, #c41c1c 0%, #a01515 100%)',
           color: 'white',
           py: 4,
-          boxShadow: '0 4px 24px rgba(26,35,126,0.25)',
+          boxShadow: '0 4px 24px rgba(196,28,28,0.25)',
         }}
       >
         <Container maxWidth="md">
-          <Typography variant="h4" align="center" gutterBottom sx={{ color: 'white' }}>
-            ОТПРАВКА В НБКИ
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 2 }}>
+            <Typography variant="h4" sx={{ color: 'white', fontWeight: 700 }}>
+              ОТПРАВКА В НБКИ
+            </Typography>
+            <Box
+              component="img"
+              src="/logo.png"
+              alt="Венец Банк"
+              sx={{ height: 50, objectFit: 'contain' }}
+            />
+          </Box>
           <Typography variant="body1" align="center" sx={{ opacity: 0.92, maxWidth: 560, mx: 'auto' }}>
             Отправка XML, отправка информации о мошенничестве, история AF и настройки — всё
             в одном окне.
