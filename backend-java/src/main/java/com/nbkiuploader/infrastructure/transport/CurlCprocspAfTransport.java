@@ -1,0 +1,168 @@
+package com.nbkiuploader.infrastructure.transport;
+
+import com.nbkiuploader.domain.model.HttpFetchResult;
+import com.nbkiuploader.domain.model.UploadResult;
+import com.nbkiuploader.domain.port.af.AfTransport;
+import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.crypto.CryptoProcessException;
+import com.nbkiuploader.infrastructure.crypto.ProcessRunner;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Транспорт до AF через curl-cprocsp с бинарным телом запроса — аналог
+ * runCurlCprocspBinaryUpload/runCurlCprocspDownload в afService.js.
+ */
+@Component
+public class CurlCprocspAfTransport implements AfTransport {
+
+    private static final Pattern HTTP_CODE = Pattern.compile("HTTP_CODE:(\\d+)\\s*$");
+
+    private final AppProperties properties;
+
+    public CurlCprocspAfTransport(AppProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public UploadResult uploadBinary(String url, Path filePath) {
+        try {
+            long fileSize = Files.size(filePath);
+            List<String> args = new ArrayList<>();
+            args.add(properties.curlCprocspCommand());
+            appendTlsArgs(args);
+            args.add("-X");
+            args.add("POST");
+            args.add("-H");
+            args.add("Content-Type: application/octet-stream");
+            args.add("-H");
+            args.add("Content-Length: " + fileSize);
+            args.add("-w");
+            args.add("\nHTTP_CODE:%{http_code}");
+            args.add("--data-binary");
+            args.add("@" + filePath.toAbsolutePath());
+            args.add("--silent");
+            args.add("--show-error");
+            args.add(url);
+
+            ProcessRunner.Result result = ProcessRunner.runOrThrow(args, null, properties.uploadTimeoutMs());
+            Matcher matcher = HTTP_CODE.matcher(result.stdout());
+            boolean matched = matcher.find();
+            int httpCode = matched ? Integer.parseInt(matcher.group(1)) : 0;
+            String body = matched ? matcher.replaceFirst("").trim() : result.stdout();
+
+            if (httpCode != 200) {
+                throw new CryptoProcessException("Ошибка отправки AF: HTTP " + httpCode
+                        + (body.isEmpty() ? "" : ". " + body.substring(0, Math.min(200, body.length()))));
+            }
+
+            return new UploadResult(200, "OK", body, true);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public HttpFetchResult get(String url) {
+        Path partFile;
+        try {
+            partFile = Files.createTempFile("af-ticket-", ".part");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+
+        List<String> args = new ArrayList<>();
+        args.add(properties.curlCprocspCommand());
+        appendTlsArgs(args);
+        args.add("-w");
+        args.add("\nHTTP_CODE:%{http_code}");
+        args.add("-o");
+        args.add(partFile.toString());
+        args.add("--silent");
+        args.add("--show-error");
+        args.add(url);
+
+        try {
+            ProcessRunner.Result result = ProcessRunner.runOrThrow(args, null, properties.requestTimeoutMs());
+            Matcher matcher = HTTP_CODE.matcher(result.stdout());
+            int httpCode = matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+
+            if (httpCode == 200 && Files.exists(partFile)) {
+                byte[] data = Files.readAllBytes(partFile);
+                return new HttpFetchResult(200, "OK", data);
+            }
+            return new HttpFetchResult(httpCode == 0 ? 404 : httpCode, httpCode == 404 ? "Not Found" : "Error", null);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            try {
+                Files.deleteIfExists(partFile);
+            } catch (IOException ignored) {
+                // временный файл — не критично
+            }
+        }
+    }
+
+    @Override
+    public String formatUploadCommand(String url, Path filePath) {
+        long fileSize = Files.exists(filePath) ? sizeOrZero(filePath) : 0;
+        List<String> parts = new ArrayList<>();
+        parts.add(properties.curlCprocspCommand());
+        if (properties.curlCprocspInsecure()) {
+            parts.add("--insecure");
+        }
+        if (isSet(properties.curlCprocspCert())) {
+            parts.add("--cert \"" + properties.curlCprocspCert() + "\"");
+        }
+        if (isSet(properties.curlCprocspKeyPath())) {
+            parts.add("--key \"" + properties.curlCprocspKeyPath() + "\"");
+        }
+        if (isSet(properties.curlCprocspCaPath())) {
+            parts.add("--cacert \"" + properties.curlCprocspCaPath() + "\"");
+        }
+        parts.add("-X POST");
+        parts.add("-H \"Content-Type: application/octet-stream\"");
+        parts.add("-H \"Content-Length: " + fileSize + "\"");
+        parts.add("--data-binary @" + filePath.toAbsolutePath());
+        parts.add(url);
+        return String.join(" ", parts);
+    }
+
+    private long sizeOrZero(Path path) {
+        try {
+            return Files.size(path);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private void appendTlsArgs(List<String> args) {
+        if (properties.curlCprocspInsecure()) {
+            args.add("--insecure");
+        }
+        if (isSet(properties.curlCprocspCert())) {
+            args.add("--cert");
+            args.add(properties.curlCprocspCert());
+        }
+        if (isSet(properties.curlCprocspKeyPath())) {
+            args.add("--key");
+            args.add(properties.curlCprocspKeyPath());
+        }
+        if (isSet(properties.curlCprocspCaPath())) {
+            args.add("--cacert");
+            args.add(properties.curlCprocspCaPath());
+        }
+    }
+
+    private boolean isSet(String value) {
+        return value != null && !value.isBlank();
+    }
+}

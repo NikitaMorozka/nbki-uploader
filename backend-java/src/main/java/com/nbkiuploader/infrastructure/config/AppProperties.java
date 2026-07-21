@@ -43,6 +43,23 @@ public record AppProperties(
         String dataDir,
         String lastUploadedFileName,
 
-        String settingsPassword
+        String settingsPassword,
+
+        String zstdCommand,
+        Af af
 ) {
+    /** Настройки модуля AF (мошенничество) — аналог af*-полей в config.js. */
+    public record Af(
+            String dataDir,
+            String lastUploadedFileName,
+            String baseUrl,
+            String uploadPath,
+            List<String> ticketBaseUrls,
+
+            String watchDir,
+            long watchIntervalMs,
+            int watchMaxConcurrentJobs,
+            long watchStableDelayMs
+    ) {
+    }
 }
