@@ -146,3 +146,11 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Gradle / Java (backend-java)
+backend-java/build/
+backend-java/.gradle/
+backend-java/out/
+*.class
+.idea/
+*.iml

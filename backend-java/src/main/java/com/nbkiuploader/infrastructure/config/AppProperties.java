@@ -1,0 +1,48 @@
+package com.nbkiuploader.infrastructure.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.util.List;
+
+/**
+ * Аналог backend/src/config.js — все настройки одним местом, читаются из application.yml
+ * (переменные окружения подставляются через ${VAR:default} прямо в yml).
+ */
+@ConfigurationProperties(prefix = "nbki")
+public record AppProperties(
+        int port,
+        String baseUrl,
+        String uploadPath,
+        String uploadPathnm,
+        String outPath,
+        List<String> ticketBaseUrls,
+
+        boolean useCurlCprocsp,
+        String curlCprocspCommand,
+        String curlCprocspCert,
+        String curlCprocspKeyPath,
+        String curlCprocspCaPath,
+        boolean curlCprocspInsecure,
+
+        String cryptcpBin,
+        String certmgrBin,
+        String decryptThumbprint,
+        String signCert,
+        String encryptCert,
+        String tspUrl,
+        String zipCommand,
+
+        long ticket1PollIntervalMs,
+        long ticket2PollIntervalMs,
+        int ticketCount,
+        int maxFileSizeMb,
+        long requestTimeoutMs,
+        long uploadTimeoutMs,
+        long commandTimeoutMs,
+
+        String dataDir,
+        String lastUploadedFileName,
+
+        String settingsPassword
+) {
+}

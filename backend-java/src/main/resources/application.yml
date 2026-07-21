@@ -1,0 +1,49 @@
+server:
+  port: ${PORT:3001}
+  address: 0.0.0.0
+
+logging:
+  level:
+    root: ${LOG_LEVEL:info}
+
+nbki:
+  port: ${PORT:3001}
+  base-url: ${NBKI_BASE_URL:https://reports.nbki.ru}
+  upload-path: ${NBKI_UPLOAD_PATH:/inout/cgi-bin/uploadvb.cgi}
+  upload-pathnm: ${NBKI_UPLOAD_PATHNM:uploadGUTDF}
+  out-path: ${NBKI_OUT_PATH:/inout/outGUTDF}
+  ticket-base-urls: ${NBKI_TICKET_BASE_URLS:https://reports.nbki.ru,https://icrs.nbki.ru}
+
+  use-curl-cprocsp: ${NBKI_USE_CURL_CPROCSP:true}
+  curl-cprocsp-command: ${NBKI_CURL_CPROCSP_COMMAND:curl-cprocsp}
+  curl-cprocsp-cert: ${NBKI_CURL_CPROCSP_CERT:289c2f60bff3dd45f3b79746735ab1a2e64eeb83}
+  curl-cprocsp-key-path: ${NBKI_CURL_CPROCSP_KEY_PATH:}
+  curl-cprocsp-ca-path: ${NBKI_CURL_CPROCSP_CA_PATH:}
+  curl-cprocsp-insecure: ${NBKI_CURL_CPROCSP_INSECURE:true}
+
+  cryptcp-bin: ${CRYPTCP_BIN:/opt/cprocsp/bin/amd64/cryptcp}
+  certmgr-bin: ${CERTMGR_BIN:/opt/cprocsp/bin/amd64/certmgr}
+  decrypt-thumbprint: ${DECRYPT_THUMBPRINT:289c2f60bff3dd45f3b79746735ab1a2e64eeb83}
+  sign-cert: ${SIGN_CERT:4A53EB380003000AB19B}
+  encrypt-cert: ${ENCRYPT_CERT:40601D00F43E906256F9FF9668A44E25}
+  tsp-url: ${TSP_URL:http://qs.cryptopro.ru/tsp/tsp.srf}
+  zip-command: ${ZIP_COMMAND:zip}
+
+  ticket1-poll-interval-ms: ${TICKET1_POLL_INTERVAL_MS:60000}
+  ticket2-poll-interval-ms: ${TICKET2_POLL_INTERVAL_MS:300000}
+  ticket-count: ${TICKET_COUNT:2}
+  max-file-size-mb: ${MAX_FILE_SIZE_MB:50}
+  request-timeout-ms: ${REQUEST_TIMEOUT_MS:120000}
+  upload-timeout-ms: ${UPLOAD_TIMEOUT_MS:600000}
+  command-timeout-ms: ${COMMAND_TIMEOUT_MS:300000}
+
+  data-dir: ${DATA_DIR:/opt/data-nbki/data}
+  last-uploaded-file-name: ${LAST_UPLOADED_FILE:last-uploaded-file.txt}
+
+  settings-password: ${NBKI_SETTINGS_PASSWORD:Awekocd0}
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
