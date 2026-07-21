@@ -13,6 +13,7 @@ import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import com.nbkiuploader.infrastructure.persistence.ZipXmlExtractor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,22 +43,24 @@ public class FetchNbkiTicketUseCase {
     private final JournalRepository journalRepository;
     private final SubmissionStateRepository submissionStateRepository;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
     private final Executor executor;
 
     public FetchNbkiTicketUseCase(NbkiTransport transport, CryptoSigner cryptoSigner, JournalRepository journalRepository,
                                    SubmissionStateRepository submissionStateRepository, AppProperties properties,
-                                   Executor nbkiTaskExecutor) {
+                                   NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
         this.transport = transport;
         this.cryptoSigner = cryptoSigner;
         this.journalRepository = journalRepository;
         this.submissionStateRepository = submissionStateRepository;
         this.properties = properties;
+        this.settings = settings;
         this.executor = nbkiTaskExecutor;
     }
 
     public TicketFetchOutcome fetch(String uploadedFilename, int ticketNumber, String documentBaseName) {
         TicketPollPlan plan = TicketFilenameBuilder.buildTicketPollTargets(
-                properties.ticketBaseUrls(), properties.outPath(), uploadedFilename, ticketNumber);
+                settings.ticketBaseUrls(), settings.outPath(), uploadedFilename, ticketNumber);
 
         log.info("Запрос тикета НБКИ: ticketNumber={}, uploadedFilename={}, targets={}",
                 ticketNumber, uploadedFilename, plan.targets().size());

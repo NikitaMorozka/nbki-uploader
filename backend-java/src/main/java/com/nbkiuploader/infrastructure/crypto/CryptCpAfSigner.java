@@ -2,6 +2,7 @@ package com.nbkiuploader.infrastructure.crypto;
 
 import com.nbkiuploader.domain.port.af.AfSigner;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -13,15 +14,19 @@ import java.util.Optional;
 
 /**
  * Присоединённая подпись CAdES-T и проверка/извлечение через CryptoPro cryptcp — аналог
- * transformXmlToSigned()/extractZstFromSignedTicket() в afService.js.
+ * transformXmlToSigned()/extractZstFromSignedTicket() в afService.js. Подписывающий сертификат
+ * общий с NBKI-модулем и берётся из {@link NbkiRuntimeSettings} (config.js в оригинале — один
+ * общий singleton на оба модуля).
  */
 @Component
 public class CryptCpAfSigner implements AfSigner {
 
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
-    public CryptCpAfSigner(AppProperties properties) {
+    public CryptCpAfSigner(AppProperties properties, NbkiRuntimeSettings settings) {
         this.properties = properties;
+        this.settings = settings;
     }
 
     @Override
@@ -38,7 +43,7 @@ public class CryptCpAfSigner implements AfSigner {
 
         ProcessRunner.runOrThrow(List.of(
                 properties.cryptcpBin(), "-signf", "-cadest", "-attached", "-strict", "-der",
-                "-cert", "-thumbprint", properties.signCert(),
+                "-cert", "-thumbprint", settings.signCert(),
                 "-cadesTSA", properties.tspUrl(),
                 zstPath.toAbsolutePath().toString()
         ), workDir, properties.commandTimeoutMs());

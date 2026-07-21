@@ -4,6 +4,7 @@ import com.nbkiuploader.domain.model.HttpFetchResult;
 import com.nbkiuploader.domain.model.UploadResult;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import com.nbkiuploader.infrastructure.crypto.CryptoProcessException;
 import com.nbkiuploader.infrastructure.crypto.ProcessRunner;
 import org.springframework.stereotype.Component;
@@ -19,7 +20,8 @@ import java.util.regex.Pattern;
 
 /**
  * Транспорт до AF через curl-cprocsp с бинарным телом запроса — аналог
- * runCurlCprocspBinaryUpload/runCurlCprocspDownload в afService.js.
+ * runCurlCprocspBinaryUpload/runCurlCprocspDownload в afService.js. Клиентский сертификат общий
+ * с NBKI-модулем — берётся из {@link NbkiRuntimeSettings}.
  */
 @Component
 public class CurlCprocspAfTransport implements AfTransport {
@@ -27,9 +29,11 @@ public class CurlCprocspAfTransport implements AfTransport {
     private static final Pattern HTTP_CODE = Pattern.compile("HTTP_CODE:(\\d+)\\s*$");
 
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
-    public CurlCprocspAfTransport(AppProperties properties) {
+    public CurlCprocspAfTransport(AppProperties properties, NbkiRuntimeSettings settings) {
         this.properties = properties;
+        this.settings = settings;
     }
 
     @Override
@@ -119,8 +123,8 @@ public class CurlCprocspAfTransport implements AfTransport {
         if (properties.curlCprocspInsecure()) {
             parts.add("--insecure");
         }
-        if (isSet(properties.curlCprocspCert())) {
-            parts.add("--cert \"" + properties.curlCprocspCert() + "\"");
+        if (isSet(settings.curlCprocspCert())) {
+            parts.add("--cert \"" + settings.curlCprocspCert() + "\"");
         }
         if (isSet(properties.curlCprocspKeyPath())) {
             parts.add("--key \"" + properties.curlCprocspKeyPath() + "\"");
@@ -148,9 +152,9 @@ public class CurlCprocspAfTransport implements AfTransport {
         if (properties.curlCprocspInsecure()) {
             args.add("--insecure");
         }
-        if (isSet(properties.curlCprocspCert())) {
+        if (isSet(settings.curlCprocspCert())) {
             args.add("--cert");
-            args.add(properties.curlCprocspCert());
+            args.add(settings.curlCprocspCert());
         }
         if (isSet(properties.curlCprocspKeyPath())) {
             args.add("--key");

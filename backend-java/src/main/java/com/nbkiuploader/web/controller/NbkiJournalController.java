@@ -10,6 +10,7 @@ import com.nbkiuploader.domain.port.LastUploadedFileStore;
 import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,16 +36,18 @@ public class NbkiJournalController {
     private final SubmissionStateRepository submissionStateRepository;
     private final NbkiTransport transport;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
     public NbkiJournalController(JournalRepository journalRepository, RefreshJournalTicketsUseCase refreshUseCase,
                                   LastUploadedFileStore lastUploadedFileStore, SubmissionStateRepository submissionStateRepository,
-                                  NbkiTransport transport, AppProperties properties) {
+                                  NbkiTransport transport, AppProperties properties, NbkiRuntimeSettings settings) {
         this.journalRepository = journalRepository;
         this.refreshUseCase = refreshUseCase;
         this.lastUploadedFileStore = lastUploadedFileStore;
         this.submissionStateRepository = submissionStateRepository;
         this.transport = transport;
         this.properties = properties;
+        this.settings = settings;
     }
 
     @GetMapping("/api/journal/search")
@@ -104,7 +107,7 @@ public class NbkiJournalController {
         }
 
         Path examplePath = Path.of(properties.dataDir(), "uploads", uploadedFilename);
-        String uploadUrl = properties.baseUrl() + properties.uploadPath();
+        String uploadUrl = settings.baseUrl() + settings.uploadPath();
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", true);
@@ -112,7 +115,7 @@ public class NbkiJournalController {
         body.put("documentBaseName", documentBaseName);
         body.put("year", match.year());
         body.put("uploadedFilename", uploadedFilename);
-        body.put("uploadCommand", transport.formatUploadCommand(uploadUrl, examplePath, properties.uploadPathnm()));
+        body.put("uploadCommand", transport.formatUploadCommand(uploadUrl, examplePath, settings.uploadPathnm()));
         body.put("tickets", tickets);
         body.put("journal", refresh.journal());
         body.put("submission", submissionStateRepository.getState());
@@ -148,14 +151,14 @@ public class NbkiJournalController {
         body.put("ticketCount", properties.ticketCount());
         body.put("submission", submissionStateRepository.getState());
         body.put("upload", submissionStateRepository.getUploadStatus());
-        body.put("nbkiOutBaseUrls", properties.ticketBaseUrls().stream()
-                .map(base -> trimTrailingSlash(base) + properties.outPath())
+        body.put("nbkiOutBaseUrls", settings.ticketBaseUrls().stream()
+                .map(base -> trimTrailingSlash(base) + settings.outPath())
                 .toList());
         body.put("ticketUrls", filename.map(f -> Map.of(
                 1, com.nbkiuploader.domain.TicketFilenameBuilder.buildTicketPollTargets(
-                        properties.ticketBaseUrls(), properties.outPath(), f, 1),
+                        settings.ticketBaseUrls(), settings.outPath(), f, 1),
                 2, com.nbkiuploader.domain.TicketFilenameBuilder.buildTicketPollTargets(
-                        properties.ticketBaseUrls(), properties.outPath(), f, 2)
+                        settings.ticketBaseUrls(), settings.outPath(), f, 2)
         )).orElse(null));
         return body;
     }
@@ -163,18 +166,18 @@ public class NbkiJournalController {
     @GetMapping("/api/config")
     public Map<String, Object> config() {
         Optional<String> lastFile = lastUploadedFileStore.getLastUploadedFile();
-        String uploadUrl = properties.baseUrl() + properties.uploadPath();
+        String uploadUrl = settings.baseUrl() + settings.uploadPath();
         Path exampleEncPath = Path.of(properties.dataDir(), "uploads",
                 lastFile.orElse("DOCUMENT.zip.enc"));
 
         Map<String, Object> upload = new LinkedHashMap<>();
         upload.put("url", uploadUrl);
-        upload.put("pathnm", properties.uploadPathnm());
+        upload.put("pathnm", settings.uploadPathnm());
         upload.put("useCurlCprocsp", properties.useCurlCprocsp());
         upload.put("curlCommand", properties.curlCprocspCommand());
-        upload.put("cert", properties.curlCprocspCert() == null || properties.curlCprocspCert().isBlank()
-                ? null : properties.curlCprocspCert());
-        upload.put("exampleCommand", transport.formatUploadCommand(uploadUrl, exampleEncPath, properties.uploadPathnm()));
+        upload.put("cert", settings.curlCprocspCert() == null || settings.curlCprocspCert().isBlank()
+                ? null : settings.curlCprocspCert());
+        upload.put("exampleCommand", transport.formatUploadCommand(uploadUrl, exampleEncPath, settings.uploadPathnm()));
         upload.put("lastUploadedFile", lastFile.orElse(null));
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -182,9 +185,9 @@ public class NbkiJournalController {
         body.put("ticketCount", properties.ticketCount());
         body.put("ticket1PollIntervalMs", properties.ticket1PollIntervalMs());
         body.put("ticket2PollIntervalMs", properties.ticket2PollIntervalMs());
-        body.put("nbkiBaseUrl", properties.baseUrl());
-        body.put("nbkiOutPath", properties.outPath());
-        body.put("nbkiTicketBaseUrls", properties.ticketBaseUrls());
+        body.put("nbkiBaseUrl", settings.baseUrl());
+        body.put("nbkiOutPath", settings.outPath());
+        body.put("nbkiTicketBaseUrls", settings.ticketBaseUrls());
         body.put("uploadPollIntervalMs", 2000);
         body.put("upload", upload);
         return body;

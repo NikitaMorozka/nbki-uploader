@@ -9,6 +9,7 @@ import com.nbkiuploader.domain.port.af.AfLastUploadedFileStore;
 import com.nbkiuploader.domain.port.af.AfSubmissionStateRepository;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -37,15 +38,17 @@ public class AfJournalController {
     private final AfSubmissionStateRepository submissionStateRepository;
     private final AfTransport transport;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
     public AfJournalController(AfJournalRepository journalRepository, AfLastUploadedFileStore lastUploadedFileStore,
                                 AfSubmissionStateRepository submissionStateRepository, AfTransport transport,
-                                AppProperties properties) {
+                                AppProperties properties, NbkiRuntimeSettings settings) {
         this.journalRepository = journalRepository;
         this.lastUploadedFileStore = lastUploadedFileStore;
         this.submissionStateRepository = submissionStateRepository;
         this.transport = transport;
         this.properties = properties;
+        this.settings = settings;
     }
 
     @GetMapping("/api/af/search")
@@ -164,8 +167,8 @@ public class AfJournalController {
         upload.put("url", uploadUrl);
         upload.put("useCurlCprocsp", properties.useCurlCprocsp());
         upload.put("curlCommand", properties.curlCprocspCommand());
-        upload.put("cert", properties.curlCprocspCert() == null || properties.curlCprocspCert().isBlank()
-                ? null : properties.curlCprocspCert());
+        upload.put("cert", settings.curlCprocspCert() == null || settings.curlCprocspCert().isBlank()
+                ? null : settings.curlCprocspCert());
         upload.put("exampleCommand", transport.formatUploadCommand(uploadUrl, exampleSigPath));
         upload.put("lastUploadedFile", lastFile.orElse(null));
 

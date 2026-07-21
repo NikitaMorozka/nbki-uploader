@@ -4,6 +4,7 @@ import com.nbkiuploader.domain.model.HttpFetchResult;
 import com.nbkiuploader.domain.model.UploadResult;
 import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import com.nbkiuploader.infrastructure.crypto.ProcessRunner;
 import org.springframework.stereotype.Component;
 
@@ -26,9 +27,11 @@ public class CurlCprocspNbkiTransport implements NbkiTransport {
     private static final Pattern HTTP_CODE = Pattern.compile("HTTP_CODE:(\\d+)");
 
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
-    public CurlCprocspNbkiTransport(AppProperties properties) {
+    public CurlCprocspNbkiTransport(AppProperties properties, NbkiRuntimeSettings settings) {
         this.properties = properties;
+        this.settings = settings;
     }
 
     @Override
@@ -98,8 +101,8 @@ public class CurlCprocspNbkiTransport implements NbkiTransport {
         if (properties.curlCprocspInsecure()) {
             parts.add("--insecure");
         }
-        if (isSet(properties.curlCprocspCert())) {
-            parts.add("--cert \"" + properties.curlCprocspCert() + "\"");
+        if (isSet(settings.curlCprocspCert())) {
+            parts.add("--cert \"" + settings.curlCprocspCert() + "\"");
         }
         if (isSet(properties.curlCprocspKeyPath())) {
             parts.add("--key \"" + properties.curlCprocspKeyPath() + "\"");
@@ -118,9 +121,9 @@ public class CurlCprocspNbkiTransport implements NbkiTransport {
         if (properties.curlCprocspInsecure()) {
             args.add("--insecure");
         }
-        if (isSet(properties.curlCprocspCert())) {
+        if (isSet(settings.curlCprocspCert())) {
             args.add("--cert");
-            args.add(properties.curlCprocspCert());
+            args.add(settings.curlCprocspCert());
         }
         if (isSet(properties.curlCprocspKeyPath())) {
             args.add("--key");

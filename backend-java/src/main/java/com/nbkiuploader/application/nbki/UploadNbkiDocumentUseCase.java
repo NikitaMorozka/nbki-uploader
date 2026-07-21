@@ -8,6 +8,7 @@ import com.nbkiuploader.domain.port.LastUploadedFileStore;
 import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -37,12 +38,14 @@ public class UploadNbkiDocumentUseCase {
     private final SubmissionStateRepository submissionStateRepository;
     private final LastUploadedFileStore lastUploadedFileStore;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
     private final Executor executor;
     private final AtomicBoolean jobRunning = new AtomicBoolean(false);
 
     public UploadNbkiDocumentUseCase(CryptoSigner cryptoSigner, ArchivePacker archivePacker, NbkiTransport transport,
                                       JournalRepository journalRepository, SubmissionStateRepository submissionStateRepository,
-                                      LastUploadedFileStore lastUploadedFileStore, AppProperties properties, Executor nbkiTaskExecutor) {
+                                      LastUploadedFileStore lastUploadedFileStore, AppProperties properties,
+                                      NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
         this.cryptoSigner = cryptoSigner;
         this.archivePacker = archivePacker;
         this.transport = transport;
@@ -50,6 +53,7 @@ public class UploadNbkiDocumentUseCase {
         this.submissionStateRepository = submissionStateRepository;
         this.lastUploadedFileStore = lastUploadedFileStore;
         this.properties = properties;
+        this.settings = settings;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -83,8 +87,8 @@ public class UploadNbkiDocumentUseCase {
 
             UploadResult uploadResult;
             try {
-                String url = properties.baseUrl() + properties.uploadPath();
-                uploadResult = transport.upload(url, encPath, properties.uploadPathnm());
+                String url = settings.baseUrl() + settings.uploadPath();
+                uploadResult = transport.upload(url, encPath, settings.uploadPathnm());
             } catch (Exception uploadErr) {
                 log.error("Ошибка отправки в НБКИ", uploadErr);
                 uploadResult = new UploadResult(0, "Upload Error", uploadErr.getMessage(), false);

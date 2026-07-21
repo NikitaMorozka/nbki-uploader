@@ -2,6 +2,7 @@ package com.nbkiuploader.infrastructure.crypto;
 
 import com.nbkiuploader.domain.port.CryptoSigner;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -13,15 +14,18 @@ import java.util.Optional;
 
 /**
  * Подпись/шифрование через CryptoPro cryptcp — аналог шагов transformXmlToEncrypted()
- * в backend/src/services/nbkiService.js (сигнатура команд сохранена 1:1).
+ * в backend/src/services/nbkiService.js (сигнатура команд сохранена 1:1). Сертификаты берутся
+ * из {@link NbkiRuntimeSettings} — их можно поменять на странице настроек без перезапуска.
  */
 @Component
 public class CryptCpSigner implements CryptoSigner {
 
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
 
-    public CryptCpSigner(AppProperties properties) {
+    public CryptCpSigner(AppProperties properties, NbkiRuntimeSettings settings) {
         this.properties = properties;
+        this.settings = settings;
     }
 
     @Override
@@ -37,7 +41,7 @@ public class CryptCpSigner implements CryptoSigner {
 
         ProcessRunner.runOrThrow(List.of(
                 properties.cryptcpBin(), "-signf", "-detach", "-der", "-cert",
-                "-thumbprint", properties.signCert(), xmlResolved.toString()
+                "-thumbprint", settings.signCert(), xmlResolved.toString()
         ), workDir, properties.commandTimeoutMs());
 
         Path target = workDir.resolve(baseName + ".xml.sig");
@@ -59,7 +63,7 @@ public class CryptCpSigner implements CryptoSigner {
 
         ProcessRunner.runOrThrow(List.of(
                 properties.cryptcpBin(), "-encrf", "-der",
-                "-thumbprint", properties.encryptCert(), zipPath.toAbsolutePath().toString()
+                "-thumbprint", settings.encryptCert(), zipPath.toAbsolutePath().toString()
         ), workDir, properties.commandTimeoutMs());
 
         return normalizeOutput(candidates, target,
@@ -77,7 +81,7 @@ public class CryptCpSigner implements CryptoSigner {
         }
 
         ProcessRunner.runOrThrow(List.of(
-                properties.cryptcpBin(), "-decr", "-thumbprint", properties.decryptThumbprint(), encBase, outBase
+                properties.cryptcpBin(), "-decr", "-thumbprint", settings.decryptThumbprint(), encBase, outBase
         ), dir, properties.commandTimeoutMs());
     }
 
