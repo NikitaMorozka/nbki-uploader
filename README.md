@@ -1,210 +1,189 @@
 # NBKI Uploader
 
-Web-приложение для отправки XML в НБКИ (GUTDF), получения тикетов с нескольких площадок и ведения журнала отправок.
+Веб-приложение для отправки XML в НБКИ (GUTDF) и информации о мошенничестве (AF), получения
+тикетов с нескольких площадок, автоматической обработки share-папки и ведения журнала отправок.
+
+## Статус миграции
+
+Проект переписывается с Node.js/Express на **Java (Spring Boot)** по чистой архитектуре.
+
+| Каталог | Роль |
+|---|---|
+| `backend-java/` | **Актуальный бэкенд.** Spring Boot + Gradle, Clean Architecture. Всё новое здесь. |
+| `backend/` | Legacy-реализация на Node.js/Express. Оставлена для сравнения на время миграции, будет удалена после переключения прод-окружения. |
+| `frontend/` | React SPA. Общий для обоих бэкендов — REST-контракт идентичен, менять не нужно. |
+
+Ниже описан актуальный стек (`backend-java` + `frontend`).
 
 ## Стек
 
 | Часть | Технологии |
-|-------|------------|
-| Backend | Node.js, Express |
+|---|---|
+| Backend | Java 21, Spring Boot 3, Gradle |
 | Frontend | React, Vite, MUI, TanStack Query |
-| Криптография | CryptoArm (подпись/шифрование), curl-cprocsp (TLS), cryptcp (расшифровка) |
+| Криптография | CryptoPro CSP: `cryptcp` (подпись/шифрование/расшифровка), `curl-cprocsp` (двухсторонний ГОСТ-TLS), `zstd` (сжатие для AF) |
+
+## Архитектура backend-java
+
+Clean Architecture: слои зависят только внутрь (`web` → `application` → `domain` ← `infrastructure`),
+домен не знает про Spring и HTTP.
+
+```
+backend-java/src/main/java/com/nbkiuploader/
+├── domain/                 бизнес-правила, чистая Java, без Spring-аннотаций
+│   ├── model/               value-объекты (SubmissionState, TicketState, DocumentSnapshot…)
+│   │   └── af/               то же самое для AF-модуля
+│   ├── port/                 интерфейсы (CryptoSigner, NbkiTransport, JournalRepository…)
+│   │   └── af/                узкие AF-порты (AfSigner, ZstdCompressor, AfTransport…)
+│   └── exception/            доменные исключения (NotFoundException)
+│
+├── application/             use case'ы — по одному сценарию на класс (SRP)
+│   ├── nbki/                  UploadNbkiDocumentUseCase, FetchNbkiTicketUseCase,
+│   │                          RefreshJournalTicketsUseCase
+│   └── af/                    SignAndUploadAfDocumentUseCase, UploadAfDocumentUseCase,
+│                              FetchAfTicketUseCase, AfWatchScheduler (наблюдатель share-папки)
+│
+├── infrastructure/          адаптеры, реализующие domain.port
+│   ├── crypto/                CryptCpSigner, CryptCpAfSigner, ZstdProcessCompressor,
+│   │                          CertmgrCertificateStore (через ProcessBuilder)
+│   ├── transport/             CurlCprocspNbkiTransport, CurlCprocspAfTransport
+│   ├── persistence/            файловые репозитории журнала/состояния поверх DATA_DIR
+│   │   └── af/                 то же для AF
+│   └── config/                AppProperties (application.yml), NbkiRuntimeSettings
+│                              (runtime-переопределяемые сертификаты/адреса)
+│
+└── web/
+    ├── controller/            REST-контроллеры, 1:1 со старыми роутами api.js
+    └── exception/             GlobalExceptionHandler
+```
+
+**Как это даёт SOLID:** `application` зависит только от `domain.port` — конкретные реализации
+(`CryptCpSigner`, файловые репозитории и т.д.) подставляются Spring через конструкторную инъекцию.
+Подменить, например, `JournalRepository` на БД можно не трогая use case'ы. Порты AF отделены от
+НБКИ (`AfSigner` vs `CryptoSigner`) — у AF нет шифрования, зато есть верификация подписи с
+извлечением payload, а общий смысл (SRP/ISP) сохраняется.
 
 ## Быстрый старт
 
+Требуется Java 21 и Node.js 18+.
+
 ```bash
-# Backend
-cd backend && npm install && npm run dev
+# Backend (Java)
+cd backend-java && ./gradlew bootRun
 
 # Frontend (другой терминал)
 cd frontend && npm install && npm run dev
 ```
 
-Откройте `http://localhost:5173`. API по умолчанию: `http://localhost:3001/api`.
+Откройте `http://localhost:5173`. API по умолчанию: `http://localhost:3001/api`
+(Vite проксирует `/api` на backend — см. `frontend/vite.config.js`).
 
-Скопируйте `.env.example` → `.env` в корне (или задайте переменные окружения для backend).
+Скопируйте `.env.example` → `.env` в корне и подставьте свои значения, либо задайте переменные
+окружения напрямую перед запуском `./gradlew bootRun` — Spring Boot подставляет их в
+`application.yml` через `${VAR:default}`.
 
----
+> Реальная отправка/подпись требует установленного CryptoPro CSP (`cryptcp`, `certmgr`,
+> `curl-cprocsp`) в системе. Без него backend поднимается и отвечает на все `/api/*` запросы,
+> но подпись/шифрование/загрузка на реальную площадку НБКИ упадёт с понятной ошибкой —
+> этого достаточно для разработки фронтенда и проверки контракта.
 
-## Как устроен проект
+## Конфигурация
 
-```
-nbki-uploader/
-├── backend/
-│   ├── src/
-│   │   ├── config.js              ← все настройки из .env
-│   │   ├── routes/api.js          ← REST API
-│   │   ├── services/
-│   │   │   ├── nbkiService.js     ← отправка, опрос тикетов
-│   │   │   ├── journalService.js  ← журнал data/journal/
-│   │   │   └── submissionStorage.js ← состояние тикетов, лимиты опроса
-│   │   └── utils/filename.js      ← формирование URL тикетов
-│   └── package.json
-├── frontend/
-│   └── src/
-│       ├── App.jsx                ← логика авто/ручного опроса
-│       ├── api/client.js          ← HTTP-клиент
-│       ├── theme.js               ← цвета и стиль
-│       └── components/            ← UI-блоки
-├── data/                          ← журнал, uploads (создаётся автоматически)
-├── data-af/                       ← AF файлы и журнал
-└── .env.example
-```
+Все переменные — в `.env.example`. Spring Boot читает их через `application.yml`
+(`backend-java/src/main/resources/application.yml`), Node-версия — через `backend/src/config.js`.
 
----
+| Группа | Переменные | Назначение |
+|---|---|---|
+| НБКИ (ядро) | `NBKI_BASE_URL`, `NBKI_UPLOAD_PATH`, `NBKI_UPLOAD_PATHNM`, `NBKI_OUT_PATH`, `NBKI_TICKET_BASE_URLS` | Адрес отправки XML и опроса тикетов (несколько площадок через запятую, опрашиваются параллельно) |
+| AF | `AF_BASE_URL`, `AF_UPLOAD_PATH`, `AF_TICKET_BASE_URLS`, `AF_WATCH_DIR`, `AF_WATCH_INTERVAL_MS`, `AF_WATCH_MAX_CONCURRENT_JOBS` | Адреса отправки информации о мошенничестве и параметры наблюдателя share-папки |
+| Криптография | `SIGN_CERT`, `ENCRYPT_CERT`, `DECRYPT_THUMBPRINT`, `NBKI_CURL_CPROCSP_CERT`, `TSP_URL` | Thumbprint/серийный номер сертификатов и TSP для штампа времени. **Можно менять на лету** через страницу «Настройки НБКИ» — см. ниже |
+| Пути к бинарям | `CRYPTCP_BIN`, `CERTMGR_BIN`, `ZIP_COMMAND`, `ZSTD_COMMAND`, `NBKI_CURL_CPROCSP_COMMAND` | Пути к CryptoPro CSP и вспомогательным утилитам |
+| Тайминги | `TICKET1_POLL_INTERVAL_MS`, `TICKET2_POLL_INTERVAL_MS`, `REQUEST_TIMEOUT_MS`, `UPLOAD_TIMEOUT_MS`, `COMMAND_TIMEOUT_MS` | Интервалы опроса и таймауты внешних процессов |
+| Хранилище | `DATA_DIR`, `AF_DATA_DIR` | Куда пишутся журнал, состояние отправки, настройки |
+| Доступ | `NBKI_SETTINGS_PASSWORD` | Пароль для изменения страницы «Настройки НБКИ» |
 
-## Где что менять
+Сертификаты и ключи не хранятся в репозитории — используются локально установленные в системе
+(CryptoPro CSP / `certmgr`) или заданные через `.env`.
 
-### 1. Адреса опроса тикетов
+### Настройки НБКИ на лету
 
-**Файл:** `.env`
+Вкладка **«Настройки НБКИ»** во фронтенде (⚙ рядом с названием вкладки) позволяет менять
+сертификаты и адреса отправки/опроса без перезапуска сервера — изменения применяются сразу и
+сохраняются в `DATA_DIR/nbki-settings.json`, переживая перезапуск. Действие защищено паролем
+(`NBKI_SETTINGS_PASSWORD`). Кнопка «Сбросить к .env» возвращает значения из конфигурации.
 
-```env
-# Несколько площадок через запятую — опрашиваются параллельно
-NBKI_TICKET_BASE_URLS=https://reports.demo.nbki.ru,https://icrs.demo.nbki.ru
-NBKI_OUT_PATH=/inout/outGUTDF
-```
+## Модуль AF (мошенничество)
 
-**Код:**
-- `backend/src/config.js` — читает `NBKI_TICKET_BASE_URLS`
-- `backend/src/utils/filename.js` — `buildTicketPollTargets()` формирует URL
-- `backend/src/services/nbkiService.js` — `fetchTicket()` опрашивает все URL одновременно
+Помимо ручной отправки через вкладку «Отправка информации о мошенничестве», работает фоновый
+наблюдатель share-папки (`AF_WATCH_DIR`):
 
-Пример URL на icrs:
-`https://icrs.demo.nbki.ru/inout/outGUTDF/9N01BB000001_20260619_145401_ticket1.zip`
-
-### 2. Адрес отправки XML
-
-**Файл:** `.env`
-
-```env
-NBKI_BASE_URL=https://reports.demo.nbki.ru
-NBKI_UPLOAD_PATH=/inout/cgi-bin/uploadvb.cgi
-NBKI_UPLOAD_PATHNM=uploadGUTDF
-```
-
-**Код:** `backend/src/services/nbkiService.js` → `uploadEncryptedFile()`, `formatUploadCommand()`
-
-Команда отправки (curl-cprocsp):
-```bash
-curl-cprocsp --insecure --cert "THUMBPRINT" \
-  -F "file=@/path/to/file.zip.enc" \
-  -F "pathnm=uploadGUTDF" \
-  -X POST https://reports.demo.nbki.ru/inout/cgi-bin/uploadvb.cgi
-```
-
-### 3. Сертификаты и криптография
-
-Сертификаты и ключи не хранятся в репозитории. Для работы проекта используйте локально установленные сертификаты и thumbprint-ы из вашей среды.
-
-**Файл:** `.env`
-
-| Переменная | Назначение |
-|------------|------------|
-| `NBKI_CURL_CPROCSP_CERT` | Thumbprint клиентского сертификата для двухсторонней аутентификации (TLS) |
-| `NBKI_CURL_CPROCSP_KEY_PATH` | Путь к закрытому ключу, если требуется явный файл ключа |
-| `NBKI_CURL_CPROCSP_CA_PATH` | Путь к CA/сертификату доверия, если нужно |
-| `NBKI_CURL_CPROCSP_INSECURE` | `true` для пропуска проверки TLS, `false` по умолчанию |
-| `SIGN_CERT` | Thumbprint сертификата, используемого для подписи файла (.SIG, DER, CAdES-T) |
-| `ENCRYPT_CERT` | Thumbprint сертификата для шифрования ZIP перед отправкой |
-| `DECRYPT_THUMBPRINT` | Thumbprint для расшифровки полученных тикетов с помощью `cryptcp` |
-| `CRYPTOARM_BIN` | Путь до приложения CryptoArm |
-| `CRYPTCP_BIN` | Путь до `cryptcp` для расшифровки ответных тикетов |
-| `TSP_URL` | URL службы штампа времени (TSP) |
-
-**Где искать сертификаты**
-
-- Thumbprint берут из хранилища сертификатов операционной системы или из ПО CryptoArm.
-- В Windows это обычно `certmgr.msc` / `CryptoPro CSP`.
-- В Linux сертификат может храниться в файловых контейнерах PKCS#12 или PEM/DER.
-- В тестовой среде NBKI используйте сертификат, зарегистрированный в НБКИ, или тестовый сертификат, предоставленный НБКИ.
-
-**Код:** `backend/src/config.js`, `backend/src/services/nbkiService.js`
-
-### 4. Интервалы опроса
-
-**Файл:** `.env`
-
-```env
-TICKET1_POLL_INTERVAL_MS=60000    # 1 минута — тикет 1
-TICKET2_POLL_INTERVAL_MS=300000   # 5 минут — тикет 2
-```
-
-**Код:**
-- `backend/src/services/submissionStorage.js` → `canPollTicket()` — серверный лимит
-- `frontend/src/App.jsx` — автоопрос на клиенте
-
-После отправки XML тикеты **1 и 2** опрашиваются **параллельно** (разные интервалы). Тикет 2 может прийти раньше тикета 1.
-
-### 5. Фронтенд
-
-| Файл | Что менять |
-|------|------------|
-| `frontend/src/theme.js` | Цвета, шрифты, скругления |
-| `frontend/src/App.jsx` | Главная логика, автопрос и страница NBKI |
-| `frontend/src/components/UploadSection.jsx` | Блок отправки файла |
-| `frontend/src/components/TicketsSection.jsx` | Управление тикетами, опрос и загрузка |
-| `frontend/src/components/JournalSearchSection.jsx` | Поиск по журналу, обновление и скачивание |
-| `frontend/src/components/NbkiPage.jsx` | Вторая страница с инструкциями НБКИ и деталями подписи |
-| `frontend/vite.config.js` | Прокси `/api` → backend |
-
-На странице NBKI собраны требования к подписи, URL-ам, заголовкам и получению тикетов. Это помогает разработчикам видеть специфику отправки `https://reports.test-alfa.nbki.ru/af/v1/file/{имя}` прямо в интерфейсе.
-
----
+1. Каждые `AF_WATCH_INTERVAL_MS` сканирует папку на новые `*.xml`, до `AF_WATCH_MAX_CONCURRENT_JOBS`
+   одновременно.
+2. Подхваченный файл сразу перемещается в рабочую под-папку — повторно из share не подхватывается.
+3. Сжатие (`zstd`) → присоединённая подпись CAdES-T (`cryptcp -signf -cadest -attached`) → отправка.
+4. После отправки ждёт тикет 1, затем тикет 2 — **но если тикет 1 содержит явную ошибку
+   (`acceptanceStatusFail`/`Errors`), тикет 2 не запрашивается** (требование НБКИ, п.4).
+5. Статус каждого документа пишется в `AF_DATA_DIR/journal/{год}/{doc}/status.json` и виден на
+   вкладке «История AF» — включая ещё не отправленные/упавшие попытки, не только успешные.
+6. Обработку конкретного документа можно отменить кнопкой в «Истории AF» — снимает блокирующее
+   ожидание тикетов в течение нескольких секунд.
 
 ## Журнал
 
-Путь: `data/journal/{год}/{имя_xml}/`
+НБКИ: `DATA_DIR/journal/{год}/{documentBaseName}/` — `{doc}.zip`, `{doc}_ticket1.zip`, `{doc}_ticket2.zip`.
+AF: `AF_DATA_DIR/journal/{год}/{documentBaseName}/` — подписанный файл, XML тикетов, `status.json`.
 
-В каждой папке до 3 файлов:
-- `{имя}.zip` — исходный архив
-- `{имя}_ticket1.zip`
-- `{имя}_ticket2.zip`
-
-**API:**
-- `GET /api/journal/search?q=...` — поиск
-- `GET /api/journal/download?documentBaseName=...&year=...` — скачать папку ZIP
-- `POST /api/journal/refresh` — обновить тикеты с НБКИ
-
----
-
-## Режимы опроса
-
-| Режим | Поведение |
-|-------|-----------|
-| Автоопрос | После отправки XML; тикет 1 — 1 мин, тикет 2 — 5 мин; все площадки параллельно |
-| Стоп | Кнопка «Остановить автоопрос» |
-| Ручной | «Запросить тикет N» — один запрос без ограничения acceptanceStatusOK; можно запросить тикет 2 без тикета 1 |
-
----
-
-## API (кратко)
+## API
 
 | Метод | Путь | Описание |
-|-------|------|----------|
-| POST | `/api/upload` | Отправка XML |
-| GET | `/api/upload/status` | Статус отправки |
-| GET | `/api/ticket/:n?manual=true` | Запрос тикета |
-| GET | `/api/config` | Настройки для UI |
-| GET | `/api/journal/search` | Поиск в журнале |
-| GET | `/api/journal/download` | ZIP папки журнала |
+|---|---|---|
+| POST | `/api/upload` | Отправка XML в НБКИ (асинхронно, 202 + фоновая обработка) |
+| GET | `/api/upload/status` | Статус текущей отправки НБКИ |
+| GET | `/api/ticket/{n}?manual=true` | Запрос тикета НБКИ |
+| GET | `/api/ticket/{n}/file`, `/api/ticket/{n}/xml` | Скачать/просмотреть уже полученный тикет |
+| GET | `/api/config`, `/api/last-file` | Настройки и последний отправленный файл для UI |
+| GET | `/api/journal/search` | Поиск в журнале НБКИ |
+| POST | `/api/journal/refresh` | Переопросить тикеты сохранённого документа |
+| GET | `/api/journal/download` | Скачать папку журнала (ZIP) |
+| GET | `/api/nbki/settings` | Текущие сертификаты/адреса + список сертификатов из `certmgr` |
+| PUT | `/api/nbki/settings` | Обновить настройки (требует `password` в теле) |
+| POST | `/api/nbki/settings/reset` | Сбросить к значениям из конфигурации (требует `password`) |
+| POST | `/api/af/upload` | Отправка XML в AF (асинхронно) |
+| GET | `/api/af/upload/status` | Статус текущей отправки AF |
+| GET | `/api/af/ticket/{n}`, `/api/af/ticket/{n}/file`, `/api/af/ticket/{n}/xml` | Тикеты AF |
+| GET | `/api/af/search` | Поиск документа AF по имени |
+| GET | `/api/af/history?period=24h` или `?from=...&to=...` | История отправок AF за период |
+| GET | `/api/af/journal/download` | Скачать папку документа AF (ZIP) |
+| GET | `/api/af/watch/status` | Статус наблюдателя share-папки |
+| POST | `/api/af/watch/cancel` | Отменить обработку документа (`{"documentBaseName": "..."}`) |
+| GET | `/api/af/config`, `/api/af/last-file` | Настройки и последний файл AF для UI |
+| GET | `/health` | Проверка живости |
 
----
+## Разработка
 
-## Запуск в сети
+```bash
+cd backend-java
+./gradlew build -x test     # сборка
+./gradlew bootRun           # запуск на :3001 (переопределить: --args='--server.port=XXXX')
+./gradlew test               # тесты
+
+cd frontend
+npm run dev                  # dev-сервер на :5173
+npm run build                # прод-сборка
+```
+
+Для запуска в сети (не только localhost):
 
 ```bash
 cd frontend && npm run dev -- --host --port 5173
 ```
 
-Backend слушает `0.0.0.0:3001`. Vite проксирует `/api` на backend.
+Backend слушает `0.0.0.0` по умолчанию (см. `server.address` в `application.yml`).
 
----
+## Деплой
 
-## Тесты
-
-```bash
-cd backend && node src/utils/filename.test.js
-```
-
-Проверяет формирование URL тикетов по требованиям НБКИ.
+Собранный `backend-java/build/libs/*.jar` — самодостаточный Spring Boot jar, запускается
+`java -jar`. Контейнеризация сознательно не используется: CryptoPro CSP лицензируется на
+конкретную машину/железо и не переносится в образ без потери смысла «самодостаточного
+контейнера» — проще держать `cryptcp`/`certmgr`/`curl-cprocsp` установленными на хосте и
+запускать jar через systemd.
