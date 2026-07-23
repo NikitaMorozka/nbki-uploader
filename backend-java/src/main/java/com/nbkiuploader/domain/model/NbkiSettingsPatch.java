@@ -12,6 +12,7 @@ public record NbkiSettingsPatch(
         String uploadPath,
         String uploadPathnm,
         List<String> ticketBaseUrls,
-        String outPath
+        String outPath,
+        Integer afWatchMaxConcurrentJobs
 ) {
 }

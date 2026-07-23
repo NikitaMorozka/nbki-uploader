@@ -11,6 +11,7 @@ import com.nbkiuploader.domain.model.af.AfWatchStatus;
 import com.nbkiuploader.domain.port.af.AfJournalRepository;
 import com.nbkiuploader.domain.port.af.AfWatchStateStore;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -62,6 +63,7 @@ public class AfWatchScheduler {
     private final AfJournalRepository journalRepository;
     private final AfWatchStateStore watchStateStore;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
     private final Executor executor;
 
     private final AtomicInteger activeJobs = new AtomicInteger(0);
@@ -72,12 +74,13 @@ public class AfWatchScheduler {
 
     public AfWatchScheduler(SignAndUploadAfDocumentUseCase uploadUseCase, FetchAfTicketUseCase fetchTicketUseCase,
                              AfJournalRepository journalRepository, AfWatchStateStore watchStateStore,
-                             AppProperties properties, Executor nbkiTaskExecutor) {
+                             AppProperties properties, NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
         this.uploadUseCase = uploadUseCase;
         this.fetchTicketUseCase = fetchTicketUseCase;
         this.journalRepository = journalRepository;
         this.watchStateStore = watchStateStore;
         this.properties = properties;
+        this.settings = settings;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -107,7 +110,7 @@ public class AfWatchScheduler {
         return new AfWatchStatus(
                 properties.af().watchDir(),
                 activeJobs.get(),
-                properties.af().watchMaxConcurrentJobs(),
+                settings.afWatchMaxConcurrentJobs(),
                 properties.af().watchIntervalMs(),
                 watchStateStore.getLastProcessed(),
                 watchStateStore.getErrors(),
@@ -171,13 +174,13 @@ public class AfWatchScheduler {
     @Scheduled(fixedDelayString = "${nbki.af.watch-interval-ms:60000}")
     public void checkFolder() {
         try {
-            if (activeJobs.get() >= properties.af().watchMaxConcurrentJobs()) {
+            if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) {
                 return;
             }
 
             List<Path> xmlFiles = readXmlFiles();
             for (Path xmlFile : xmlFiles) {
-                if (activeJobs.get() >= properties.af().watchMaxConcurrentJobs()) {
+                if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) {
                     break;
                 }
                 activeJobs.incrementAndGet();

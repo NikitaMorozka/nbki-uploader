@@ -40,11 +40,15 @@ public class NbkiRuntimeSettings {
         this.current = loadInitial();
     }
 
+    private static final int MIN_AF_WATCH_CONCURRENT_JOBS = 1;
+    private static final int MAX_AF_WATCH_CONCURRENT_JOBS = 50;
+
     private NbkiOverridableSettings envDefaults() {
         return new NbkiOverridableSettings(
                 properties.signCert(), properties.encryptCert(), properties.decryptThumbprint(),
                 properties.curlCprocspCert(), properties.baseUrl(), properties.uploadPath(),
-                properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath());
+                properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath(),
+                properties.af().watchMaxConcurrentJobs());
     }
 
     private NbkiOverridableSettings loadInitial() {
@@ -72,7 +76,8 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.uploadPath(), base.uploadPath()),
                 nonBlankOr(saved.uploadPathnm(), base.uploadPathnm()),
                 saved.ticketBaseUrls() != null && !saved.ticketBaseUrls().isEmpty() ? saved.ticketBaseUrls() : base.ticketBaseUrls(),
-                nonBlankOr(saved.outPath(), base.outPath())
+                nonBlankOr(saved.outPath(), base.outPath()),
+                saved.afWatchMaxConcurrentJobs() > 0 ? saved.afWatchMaxConcurrentJobs() : base.afWatchMaxConcurrentJobs()
         );
     }
 
@@ -117,6 +122,11 @@ public class NbkiRuntimeSettings {
         return current.outPath();
     }
 
+    /** Сколько документов AF отправляются параллельно (лимит внешних процессов cryptcp/zstd). */
+    public int afWatchMaxConcurrentJobs() {
+        return current.afWatchMaxConcurrentJobs();
+    }
+
     public NbkiOverridableSettings getSettings() {
         return current;
     }
@@ -140,7 +150,8 @@ public class NbkiRuntimeSettings {
                 trimmedOrCurrent(patch.uploadPath(), current.uploadPath(), false),
                 trimmedOrCurrent(patch.uploadPathnm(), current.uploadPathnm(), false),
                 nonEmptyListOrCurrent(patch.ticketBaseUrls(), current.ticketBaseUrls()),
-                trimmedOrCurrent(patch.outPath(), current.outPath(), false)
+                trimmedOrCurrent(patch.outPath(), current.outPath(), false),
+                clampConcurrentJobsOrCurrent(patch.afWatchMaxConcurrentJobs(), current.afWatchMaxConcurrentJobs())
         );
         persist();
         log.info("NBKI настройки: обновлены");
@@ -173,6 +184,11 @@ public class NbkiRuntimeSettings {
 
     private String trimTrailingSlash(String value) {
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    private int clampConcurrentJobsOrCurrent(Integer value, int currentValue) {
+        if (value == null) return currentValue;
+        return Math.max(MIN_AF_WATCH_CONCURRENT_JOBS, Math.min(MAX_AF_WATCH_CONCURRENT_JOBS, value));
     }
 
     private String normalizeThumbprint(String value, String fallback) {

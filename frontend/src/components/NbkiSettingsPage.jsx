@@ -36,6 +36,7 @@ const EMPTY_FORM = {
   nbkiUploadPathnm: '',
   nbkiTicketBaseUrls: '',
   nbkiOutPath: '',
+  afWatchMaxConcurrentJobs: '',
 };
 
 function settingsToForm(settings) {
@@ -49,6 +50,7 @@ function settingsToForm(settings) {
     nbkiUploadPathnm: settings.nbkiUploadPathnm || '',
     nbkiTicketBaseUrls: (settings.nbkiTicketBaseUrls || []).join(', '),
     nbkiOutPath: settings.nbkiOutPath || '',
+    afWatchMaxConcurrentJobs: settings.afWatchMaxConcurrentJobs ?? '',
   };
 }
 
@@ -335,6 +337,24 @@ export default function NbkiSettingsPage() {
               label="NBKI_OUT_PATH"
               value={form.nbkiOutPath}
               onChange={handleTextField('nbkiOutPath')}
+            />
+          </Stack>
+
+          <Divider sx={{ mb: 3 }} />
+
+          <Typography variant="subtitle2" gutterBottom>
+            Производительность AF
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 1 }}>
+            <TextField
+              size="small"
+              type="number"
+              label="AF_WATCH_MAX_CONCURRENT_JOBS"
+              value={form.afWatchMaxConcurrentJobs}
+              onChange={handleTextField('afWatchMaxConcurrentJobs')}
+              helperText="Сколько документов AF отправляются параллельно (1-50). Реальное узкое место — cryptcp/zstd, не количество документов в очереди."
+              slotProps={{ htmlInput: { min: 1, max: 50 } }}
+              sx={{ maxWidth: { sm: 320 } }}
             />
           </Stack>
 

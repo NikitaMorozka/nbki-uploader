@@ -81,11 +81,22 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("nbkiUploadPath")),
                 stringOrNull(body.get("nbkiUploadPathnm")),
                 ticketBaseUrls,
-                stringOrNull(body.get("nbkiOutPath"))
+                stringOrNull(body.get("nbkiOutPath")),
+                integerOrNull(body.get("afWatchMaxConcurrentJobs"))
         );
     }
 
     private String stringOrNull(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    private Integer integerOrNull(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number number) return number.intValue();
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }
