@@ -6,16 +6,21 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Executor;
 
-/** Пул потоков для фоновой отправки НБКИ и параллельного опроса тикетов на нескольких площадках. */
+/**
+ * Общий пул потоков для фоновой отправки НБКИ/AF, параллельного опроса тикетов на нескольких
+ * площадках и (в AfWatchScheduler) периодической проверки ВСЕХ ожидающих документов разом —
+ * при пачке в сотни документов именно эта последняя нагрузка требует запаса по очереди, иначе
+ * задачи начнут отклоняться (RejectedExecutionException) вместо ожидания своей очереди.
+ */
 @Configuration
 public class TaskExecutorConfig {
 
     @Bean
     public Executor nbkiTaskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(4);
-        executor.setMaxPoolSize(8);
-        executor.setQueueCapacity(50);
+        executor.setCorePoolSize(8);
+        executor.setMaxPoolSize(16);
+        executor.setQueueCapacity(500);
         executor.setThreadNamePrefix("nbki-");
         executor.initialize();
         return executor;
