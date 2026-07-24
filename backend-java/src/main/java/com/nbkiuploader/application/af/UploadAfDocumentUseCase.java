@@ -60,7 +60,7 @@ public class UploadAfDocumentUseCase {
         String year = String.valueOf(Year.now().getValue());
         submissionStateRepository.updateUpload("processing", "Сжатие zstd, подпись CAdES-T и отправка…", null, null, null, null);
         journalRepository.writeStatus(documentBaseName, year,
-                new AfStatusPatch("manual", "processing", originalName, null, null, null, null, null));
+                new AfStatusPatch("manual", "processing", originalName, null, null, null, null, null, null, null));
 
         try {
             SignAndUploadAfDocumentUseCase.Outcome result = signAndUploadUseCase.upload(xmlPath, originalName);
@@ -83,7 +83,7 @@ public class UploadAfDocumentUseCase {
                     errorMessage,
                     result.success() ? Instant.now().toString() : null,
                     result.outputFilename(),
-                    null, null));
+                    null, null, null, null));
 
             log.info("AF: фоновая отправка завершена: documentBaseName={}, success={}, outputFilename={}",
                     documentBaseName, result.success(), result.outputFilename());

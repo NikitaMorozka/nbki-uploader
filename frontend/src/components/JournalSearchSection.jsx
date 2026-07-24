@@ -39,7 +39,15 @@ function TicketXmlBlock({ ticketNumber, ticket }) {
         {ticketNumber === 1 && ticket.acceptanceStatusOK && (
           <Chip label="acceptanceStatusOK" size="small" color="success" variant="outlined" />
         )}
+        {ticket.errorCode && (
+          <Chip label={`Ошибка: код ${ticket.errorCode}`} size="small" color="error" />
+        )}
       </Stack>
+      {ticket.errorMessage && (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {ticket.errorMessage}
+        </Alert>
+      )}
       {ticket.ticketXml ? (
         <Box
           component="pre"

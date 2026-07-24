@@ -205,6 +205,8 @@ public class NbkiJournalController {
         body.put("fetchedUrl", result.fetchedUrl());
         body.put("ticketUrls", result.ticketUrls());
         body.put("ticketXml", result.ticketXml());
+        body.put("errorCode", result.errorInfo() != null ? result.errorInfo().errorCode() : null);
+        body.put("errorMessage", result.errorInfo() != null ? result.errorInfo().errorMessage() : null);
         body.put("message", result.status() == 200
                 ? "Тикет " + ticketNumber + " получен"
                 : result.notReady()

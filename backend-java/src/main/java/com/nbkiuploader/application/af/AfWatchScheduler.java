@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.Year;
 import java.util.Comparator;
@@ -56,9 +57,20 @@ public class AfWatchScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(AfWatchScheduler.class);
 
-    // Сколько ждать один тикет, прежде чем считать это таймаутом. Ретраи/эскалация после
-    // таймаута — отдельная, ещё не реализованная функция (гарантии доставки).
+    // Сколько ждать один тикет, прежде чем считать это таймаутом. Ожидание тикета — это
+    // не ошибка отправки, а нормальный "надо просто подождать" случай, поэтому оно не входит
+    // в ретраи ниже (см. UPLOAD_RETRY_BACKOFF_MS): по истечении таймаута документ просто
+    // помечается ticket{N}_timeout, без повторной отправки.
     private static final long MAX_TICKET_WAIT_MS = 15 * 60 * 1000;
+
+    // Гарантии доставки: если отправка (сжатие/подпись/HTTP) не удалась — это "надо переслать".
+    // Ретраи с нарастающим интервалом; после исчерпания — постоянная ошибка с алертом в Express.
+    private static final long[] UPLOAD_RETRY_BACKOFF_MS = {
+            2 * 60 * 1000,
+            5 * 60 * 1000,
+            15 * 60 * 1000,
+            30 * 60 * 1000,
+    };
 
     private final SignAndUploadAfDocumentUseCase uploadUseCase;
     private final FetchAfTicketUseCase fetchTicketUseCase;
@@ -74,6 +86,7 @@ public class AfWatchScheduler {
     private final Set<String> checkingNow = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, PendingTicket> pendingTicket1 = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, PendingTicket> pendingTicket2 = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PendingRetry> pendingRetry = new ConcurrentHashMap<>();
 
     public AfWatchScheduler(SignAndUploadAfDocumentUseCase uploadUseCase, FetchAfTicketUseCase fetchTicketUseCase,
                              AfJournalRepository journalRepository, AfWatchStateStore watchStateStore,
@@ -93,13 +106,23 @@ public class AfWatchScheduler {
                                   String uploadedFilename, long waitingSinceMs) {
     }
 
+    /** XML сохранён вне watch-папки (в {@code retry/<year>/<documentBaseName>/}), ждёт повторной отправки. */
+    private record PendingRetry(String documentBaseName, String year, String originalFilename,
+                                 Path xmlPath, int attempt, long nextAttemptAtMs) {
+    }
+
     // ── Отмена и статус ─────────────────────────────────────────────────────────────────────
 
     public AfCancelResult cancelDocument(String documentBaseName) {
+        PendingRetry retry = pendingRetry.remove(documentBaseName);
         boolean removed = pendingTicket1.remove(documentBaseName) != null
-                | pendingTicket2.remove(documentBaseName) != null;
+                | pendingTicket2.remove(documentBaseName) != null
+                | retry != null;
         if (!removed) {
             return AfCancelResult.notActive();
+        }
+        if (retry != null) {
+            deleteQuietly(retry.xmlPath());
         }
         journalRepository.writeStatus(documentBaseName, String.valueOf(Year.now().getValue()),
                 AfStatusPatch.phaseError("cancelled", "Отменено пользователем"));
@@ -112,6 +135,7 @@ public class AfWatchScheduler {
         active.addAll(currentlySending);
         active.addAll(pendingTicket1.keySet());
         active.addAll(pendingTicket2.keySet());
+        active.addAll(pendingRetry.keySet());
         return new AfWatchStatus(
                 properties.af().watchDir(),
                 activeJobs.get(),
@@ -140,11 +164,25 @@ public class AfWatchScheduler {
 
         int restored1 = 0;
         int restored2 = 0;
+        int restoredRetry = 0;
         for (AfDocumentSnapshot snapshot : recent) {
             AfDocumentStatus status = snapshot.status();
-            if (status == null || status.uploadedFilename() == null) continue;
+            if (status == null) continue;
 
             String originalFilename = snapshot.documentBaseName() + ".xml";
+            if ("upload_failed".equals(status.phase()) && status.retryCount() != null) {
+                Path retryPath = retryDocDir(snapshot.year(), snapshot.documentBaseName()).resolve(originalFilename);
+                if (Files.exists(retryPath)) {
+                    long nextAttemptAtMs = parseInstantOrNow(status.nextRetryAt());
+                    pendingRetry.put(snapshot.documentBaseName(), new PendingRetry(
+                            snapshot.documentBaseName(), snapshot.year(), originalFilename, retryPath,
+                            status.retryCount(), nextAttemptAtMs));
+                    restoredRetry++;
+                }
+                continue;
+            }
+            if (status.uploadedFilename() == null) continue;
+
             if ("waiting_ticket1".equals(status.phase())) {
                 long waitingSince = parseInstantOrNow(status.uploadedAt());
                 pendingTicket1.put(snapshot.documentBaseName(), new PendingTicket(
@@ -160,8 +198,9 @@ public class AfWatchScheduler {
             }
         }
 
-        if (restored1 > 0 || restored2 > 0) {
-            log.info("AF watch: восстановлено после старта: ожидают тикет1={}, ожидают тикет2={}", restored1, restored2);
+        if (restored1 > 0 || restored2 > 0 || restoredRetry > 0) {
+            log.info("AF watch: восстановлено после старта: ожидают тикет1={}, ожидают тикет2={}, ждут повтора отправки={}",
+                    restored1, restored2, restoredRetry);
         }
     }
 
@@ -246,14 +285,26 @@ public class AfWatchScheduler {
         currentlySending.add(documentBaseName);
         try {
             journalRepository.writeStatus(documentBaseName, year,
-                    new AfStatusPatch("watch", "queued", filename, null, null, null, null, null));
+                    new AfStatusPatch("watch", "queued", filename, null, null, null, null, null, null, null));
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phase("processing"));
+            attemptUpload(documentBaseName, year, filename, tempXmlPath, 0);
+        } finally {
+            currentlySending.remove(documentBaseName);
+            cleanupJobDir(jobDir);
+        }
+    }
 
-            SignAndUploadAfDocumentUseCase.Outcome result = uploadUseCase.upload(tempXmlPath, filename);
+    /**
+     * Сжатие → подпись → отправка одного документа. При неудаче (HTTP-ошибка или исключение)
+     * XML сохраняется в {@code retry/} и планируется повтор с нарастающим интервалом — см.
+     * {@link #scheduleRetry}. {@code previousAttempts} — 0 при первой попытке из watch-папки.
+     */
+    private void attemptUpload(String documentBaseName, String year, String filename, Path xmlPath, int previousAttempts) {
+        try {
+            SignAndUploadAfDocumentUseCase.Outcome result = uploadUseCase.upload(xmlPath, filename);
             if (!result.success()) {
                 String message = result.body() != null ? result.body() : result.statusText();
-                journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phaseError("upload_failed", message));
-                watchStateStore.recordError(filename, message);
+                scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, message);
                 return;
             }
 
@@ -262,7 +313,7 @@ public class AfWatchScheduler {
                     : AfFilenameBuilder.buildAfUploadFilename(AfFilenameBuilder.getAfDocumentBaseName(filename));
 
             journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
-                    null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null));
+                    null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null, null, null));
 
             // Отправка завершена — передаём документ в общий пул ожидания тикетов и сразу
             // освобождаем слот отправки, не дожидаясь ответа от НБКИ/AF.
@@ -271,12 +322,98 @@ public class AfWatchScheduler {
 
             log.info("AF watch: файл отправлен, ожидание тикетов передано в общий пул: filename={}, outputFilename={}",
                     filename, uploadedFilename);
+
+            if (previousAttempts > 0) {
+                // Успех после ретрая — исходник из retry/ больше не нужен (jobDir из первой
+                // попытки удаляется отдельно, в finally у processFile).
+                deleteQuietly(xmlPath);
+            }
         } catch (Exception err) {
             log.error("AF watch: ошибка обработки XML: filename={}", filename, err);
-            watchStateStore.recordError(filename, err.getMessage());
-        } finally {
-            currentlySending.remove(documentBaseName);
-            cleanupJobDir(jobDir);
+            scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, err.getMessage());
+        }
+    }
+
+    /**
+     * Сохраняет исходный XML вне watch-папки и либо планирует следующую попытку отправки
+     * (с нарастающим интервалом — {@link #UPLOAD_RETRY_BACKOFF_MS}), либо, если попытки
+     * исчерпаны, помечает документ как окончательно не отправленный и алертит в Express —
+     * файл при этом не удаляется, чтобы его можно было переслать вручную.
+     */
+    private void scheduleRetry(String documentBaseName, String year, String originalFilename, Path currentXmlPath,
+                                int previousAttempts, String reason) {
+        int attempt = previousAttempts + 1;
+        Path retryDir = retryDocDir(year, documentBaseName);
+        Path retryXmlPath = retryDir.resolve(originalFilename);
+        try {
+            Files.createDirectories(retryDir);
+            if (!currentXmlPath.equals(retryXmlPath)) {
+                Files.move(currentXmlPath, retryXmlPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            log.error("AF watch: не удалось сохранить XML для повторной отправки: documentBaseName={}", documentBaseName, e);
+            journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phaseError("upload_failed", reason));
+            watchStateStore.recordError(originalFilename, reason);
+            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, reason));
+            return;
+        }
+
+        if (attempt > UPLOAD_RETRY_BACKOFF_MS.length) {
+            pendingRetry.remove(documentBaseName);
+            String message = "Не удалось отправить после " + attempt + " попыток: " + reason;
+            journalRepository.writeStatus(documentBaseName, year,
+                    AfStatusPatch.retry("upload_failed_permanent", message, attempt, null));
+            watchStateStore.recordError(originalFilename, message);
+            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, message));
+            log.error("AF watch: отправка окончательно не удалась, файл сохранён для ручной пересылки: " +
+                    "documentBaseName={}, path={}", documentBaseName, retryXmlPath);
+            return;
+        }
+
+        long delayMs = UPLOAD_RETRY_BACKOFF_MS[attempt - 1];
+        long nextAttemptAtMs = System.currentTimeMillis() + delayMs;
+        journalRepository.writeStatus(documentBaseName, year,
+                AfStatusPatch.retry("upload_failed", reason, attempt, Instant.ofEpochMilli(nextAttemptAtMs).toString()));
+        watchStateStore.recordError(originalFilename,
+                reason + " (попытка " + attempt + "/" + (UPLOAD_RETRY_BACKOFF_MS.length + 1) + ", повтор через " + (delayMs / 60000) + " мин)");
+        pendingRetry.put(documentBaseName, new PendingRetry(documentBaseName, year, originalFilename, retryXmlPath, attempt, nextAttemptAtMs));
+        log.warn("AF watch: отправка не удалась, повтор запланирован: documentBaseName={}, attempt={}, nextAttemptInMs={}",
+                documentBaseName, attempt, delayMs);
+    }
+
+    @Scheduled(fixedDelayString = "${nbki.af.watch-interval-ms:60000}")
+    public void retryFailedUploads() {
+        try {
+            long now = System.currentTimeMillis();
+            for (PendingRetry r : List.copyOf(pendingRetry.values())) {
+                if (r.nextAttemptAtMs() > now) continue;
+                if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) break;
+                if (!pendingRetry.remove(r.documentBaseName(), r)) continue; // отменили/забрали параллельно
+                activeJobs.incrementAndGet();
+                currentlySending.add(r.documentBaseName());
+                executor.execute(() -> {
+                    try {
+                        attemptUpload(r.documentBaseName(), r.year(), r.originalFilename(), r.xmlPath(), r.attempt());
+                    } finally {
+                        currentlySending.remove(r.documentBaseName());
+                        activeJobs.decrementAndGet();
+                    }
+                });
+            }
+        } catch (Exception e) {
+            log.error("AF watch: ошибка планировщика повторной отправки", e);
+        }
+    }
+
+    private Path retryDocDir(String year, String documentBaseName) {
+        return Path.of(properties.af().watchDir()).resolve("retry").resolve(year).resolve(documentBaseName);
+    }
+
+    private void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            // не критично
         }
     }
 
@@ -360,22 +497,29 @@ public class AfWatchScheduler {
         log.info("AF watch: тикет получен: uploadedFilename={}, ticketNumber={}, filename={}",
                 p.uploadedFilename(), ticketNumber, result.downloadFilename());
 
-        boolean hasError = ticketNumber == 1 && result.errorInfo() != null && result.errorInfo().hasError();
+        // Блок <Errors> одинаково устроен в обоих тикетах — раньше ошибка тикета 2 здесь не
+        // проверялась вовсе и документ всегда уходил в "ticket2_ok"/"done", маскируя реальную
+        // ошибку под успешное завершение.
+        boolean hasError = result.errorInfo() != null && result.errorInfo().hasError();
         AfTicketStatusEntry ticketEntry = new AfTicketStatusEntry(
                 Instant.now().toString(), result.acceptanceStatusOk(), result.ticketXml(),
-                ticketNumber == 1 && result.errorInfo() != null ? result.errorInfo().errorCode() : null,
-                ticketNumber == 1 && result.errorInfo() != null ? result.errorInfo().errorMessage() : null,
+                result.errorInfo() != null ? result.errorInfo().errorCode() : null,
+                result.errorInfo() != null ? result.errorInfo().errorMessage() : null,
                 null, null);
 
-        String phase = ticketNumber == 1 ? (hasError ? "ticket1_error" : "ticket1_ok") : "ticket2_ok";
+        String errorPhase = ticketNumber == 1 ? "ticket1_error" : "ticket2_error";
+        String okPhase = ticketNumber == 1 ? "ticket1_ok" : "ticket2_ok";
+        String phase = hasError ? errorPhase : okPhase;
         journalRepository.writeStatus(p.documentBaseName(), p.year(), ticketNumber == 1
-                ? new AfStatusPatch(null, phase, null, null, null, null, ticketEntry, null)
-                : new AfStatusPatch(null, phase, null, null, null, null, null, ticketEntry));
+                ? new AfStatusPatch(null, phase, null, null, null, null, ticketEntry, null, null, null)
+                : new AfStatusPatch(null, phase, null, null, null, null, null, ticketEntry, null, null));
 
         pendingMap.remove(p.documentBaseName());
 
         if (ticketNumber == 2) {
-            journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phase("done"));
+            // Финальная фаза документа должна отражать ошибку тикета 2, а не всегда "done".
+            journalRepository.writeStatus(p.documentBaseName(), p.year(),
+                    AfStatusPatch.phase(hasError ? "ticket2_error" : "done"));
             finishDocument(p);
             return;
         }
@@ -386,8 +530,8 @@ public class AfWatchScheduler {
             log.info("AF watch: тикет 1 содержит ошибку, тикет 2 не запрашивается: documentBaseName={}, errorCode={}",
                     p.documentBaseName(), result.errorInfo().errorCode());
             journalRepository.writeStatus(p.documentBaseName(), p.year(), new AfStatusPatch(
-                    null, "done", null, null, null, null, null,
-                    new AfTicketStatusEntry(null, null, null, null, null, true, "ticket1_error")));
+                    null, "ticket1_error", null, null, null, null, null,
+                    new AfTicketStatusEntry(null, null, null, null, null, true, "ticket1_error"), null, null));
             finishDocument(p);
             return;
         }

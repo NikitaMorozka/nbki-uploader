@@ -7,7 +7,7 @@ const theme = createTheme({
     secondary: { main: '#1e88e5', light: '#64b5f6', dark: '#1565c0' },
     success: { main: '#2e7d32' },
     warning: { main: '#ed6c02' },
-    error: { main: '#1565c0' },
+    error: { main: '#c62828' },
     background: { default: '#f4f8ff', paper: '#ffffff' },
   },
   typography: {

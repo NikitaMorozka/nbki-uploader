@@ -5,6 +5,7 @@ import com.nbkiuploader.domain.exception.NotFoundException;
 import com.nbkiuploader.domain.model.DocumentArchive;
 import com.nbkiuploader.domain.model.DocumentMatch;
 import com.nbkiuploader.domain.model.DocumentSnapshot;
+import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
 import org.springframework.stereotype.Repository;
@@ -146,7 +147,9 @@ public class FileSystemJournalRepository implements JournalRepository {
             byte[] buffer = Files.readAllBytes(ticketPath);
             String xml = ZipXmlExtractor.extractFirstXml(buffer);
             Boolean acceptanceStatusOk = ticketNumber == 1 ? TicketXmlAnalyzer.hasAcceptanceStatusOk(xml) : null;
-            return new DocumentSnapshot.TicketInfo(true, filename, xml, acceptanceStatusOk, buffer.length);
+            TicketAnalysis analysis = TicketXmlAnalyzer.analyze(xml);
+            return new DocumentSnapshot.TicketInfo(true, filename, xml, acceptanceStatusOk, buffer.length,
+                    analysis.errorCode(), analysis.errorMessage());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

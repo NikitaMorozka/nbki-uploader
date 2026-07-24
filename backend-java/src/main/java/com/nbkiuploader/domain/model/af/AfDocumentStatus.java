@@ -13,6 +13,8 @@ public record AfDocumentStatus(
         String uploadedFilename,
         String error,
         AfTicketStatusEntry ticket1,
-        AfTicketStatusEntry ticket2
+        AfTicketStatusEntry ticket2,
+        Integer retryCount,
+        String nextRetryAt
 ) {
 }

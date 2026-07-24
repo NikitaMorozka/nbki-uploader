@@ -109,17 +109,18 @@ public class AfTicketController {
         AfTicketFetchOutcome result = fetchTicketUseCase.fetch(lastFile.get(), ticketNumber, null, FetchAfTicketUseCase.Persist.GLOBAL);
 
         if (result.status() == 200 && !result.notReady()) {
+            boolean hasError = result.errorInfo() != null && result.errorInfo().hasError();
             AfTicketStatusEntry ticketEntry = new AfTicketStatusEntry(
                     Instant.now().toString(), result.acceptanceStatusOk(), result.ticketXml(),
-                    ticketNumber == 1 && result.errorInfo() != null ? result.errorInfo().errorCode() : null,
-                    ticketNumber == 1 && result.errorInfo() != null ? result.errorInfo().errorMessage() : null,
+                    result.errorInfo() != null ? result.errorInfo().errorCode() : null,
+                    result.errorInfo() != null ? result.errorInfo().errorMessage() : null,
                     null, null);
             String phase = ticketNumber == 1
-                    ? (result.errorInfo() != null && result.errorInfo().hasError() ? "ticket1_error" : "ticket1_ok")
-                    : "ticket2_ok";
+                    ? (hasError ? "ticket1_error" : "ticket1_ok")
+                    : (hasError ? "ticket2_error" : "ticket2_ok");
             journalRepository.writeStatus(result.documentBaseName(), String.valueOf(Year.now().getValue()), ticketNumber == 1
-                    ? new AfStatusPatch("manual", phase, null, null, null, null, ticketEntry, null)
-                    : new AfStatusPatch("manual", phase, null, null, null, null, null, ticketEntry));
+                    ? new AfStatusPatch("manual", phase, null, null, null, null, ticketEntry, null, null, null)
+                    : new AfStatusPatch("manual", phase, null, null, null, null, null, ticketEntry, null, null));
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();

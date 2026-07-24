@@ -1,5 +1,7 @@
 package com.nbkiuploader.domain.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /** Аналог снимка документа из journalService.getDocumentSnapshot(). */
 public record DocumentSnapshot(
         String documentBaseName,
@@ -18,11 +20,13 @@ public record DocumentSnapshot(
             boolean exists,
             String filename,
             String ticketXml,
-            Boolean acceptanceStatusOk,
-            long sizeBytes
+            @JsonProperty("acceptanceStatusOK") Boolean acceptanceStatusOk,
+            long sizeBytes,
+            String errorCode,
+            String errorMessage
     ) {
         public static TicketInfo missing(String filename) {
-            return new TicketInfo(false, filename, null, null, 0);
+            return new TicketInfo(false, filename, null, null, 0, null, null);
         }
     }
 }

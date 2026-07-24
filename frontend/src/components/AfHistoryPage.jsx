@@ -26,6 +26,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import DownloadIcon from '@mui/icons-material/Download';
 import SearchIcon from '@mui/icons-material/Search';
 import FolderOffIcon from '@mui/icons-material/FolderOff';
@@ -47,7 +48,7 @@ import {
 } from '../api/client';
 import { downloadBase64File } from '../utils/download';
 
-const IN_FLIGHT_PHASES = new Set(['queued', 'processing', 'waiting_ticket1', 'waiting_ticket2']);
+const IN_FLIGHT_PHASES = new Set(['queued', 'processing', 'waiting_ticket1', 'waiting_ticket2', 'upload_failed']);
 
 function isCancellable(doc) {
   return doc?.status?.source === 'watch' && IN_FLIGHT_PHASES.has(doc?.status?.phase);
@@ -63,7 +64,8 @@ const periods = [
 const STATUS_META = {
   queued: { label: 'В очереди', color: 'default' },
   processing: { label: 'Обработка…', color: 'info' },
-  upload_failed: { label: 'Ошибка отправки', color: 'error' },
+  upload_failed: { label: 'Ошибка отправки, повтор запланирован', color: 'error' },
+  upload_failed_permanent: { label: 'Ошибка отправки (попытки исчерпаны)', color: 'error' },
   waiting_ticket1: { label: 'Ожидание тикета 1', color: 'warning' },
   ticket1_timeout: { label: 'Тикет 1: не получен (таймаут)', color: 'error' },
   ticket1_ok: { label: 'Тикет 1 получен', color: 'success' },
@@ -71,6 +73,7 @@ const STATUS_META = {
   waiting_ticket2: { label: 'Ожидание тикета 2', color: 'warning' },
   ticket2_timeout: { label: 'Тикет 2: не получен (таймаут)', color: 'error' },
   ticket2_ok: { label: 'Тикет 2 получен', color: 'success' },
+  ticket2_error: { label: 'Тикет 2: ошибка', color: 'error' },
   done: { label: 'Завершено', color: 'success' },
   error: { label: 'Ошибка', color: 'error' },
   cancelled: { label: 'Отменено', color: 'default' },
@@ -88,13 +91,33 @@ function describeStatus(status) {
   if (status.phase === 'ticket1_error' && status.ticket1?.errorCode) {
     return { label: `Тикет 1: ошибка (код ${status.ticket1.errorCode})`, color: 'error' };
   }
+  if (status.phase === 'ticket2_error' && status.ticket2?.errorCode) {
+    return { label: `Тикет 2: ошибка (код ${status.ticket2.errorCode})`, color: 'error' };
+  }
+  if (status.phase === 'upload_failed' && status.retryCount) {
+    return { label: `Ошибка отправки, повтор ${status.retryCount}/5`, color: 'error' };
+  }
 
   return STATUS_META[status.phase] || { label: status.phase, color: 'default' };
 }
 
+const ERROR_PHASES = new Set([
+  'upload_failed',
+  'upload_failed_permanent',
+  'ticket1_timeout',
+  'ticket1_error',
+  'ticket2_timeout',
+  'ticket2_error',
+]);
+
+function isErrorStatus(status) {
+  return ERROR_PHASES.has(status?.phase);
+}
+
 function StatusChip({ status }) {
   const { label, color } = describeStatus(status);
-  const skippedTicket2 = status?.phase === 'done' && status?.ticket2?.skipped;
+  const skippedTicket2 =
+    (status?.phase === 'done' || status?.phase === 'ticket1_error') && status?.ticket2?.skipped;
 
   return (
     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
@@ -210,6 +233,9 @@ function DocumentDetails({ doc, downloading, cancelling, onDownload, onCancel })
       {status?.error && (
         <Alert severity="error" sx={{ mb: 1 }}>
           {status.error}
+          {status.phase === 'upload_failed' && status.nextRetryAt && (
+            <> — следующая попытка в {new Date(status.nextRetryAt).toLocaleString()}</>
+          )}
         </Alert>
       )}
 
@@ -782,7 +808,13 @@ export default function AfHistoryPage() {
                         hover
                         selected={selectedKey === key}
                         onClick={() => setSelected(doc)}
-                        sx={{ cursor: 'pointer' }}
+                        sx={{
+                          cursor: 'pointer',
+                          ...(isErrorStatus(doc.status) && {
+                            bgcolor: (t) => alpha(t.palette.error.main, 0.08),
+                            '&:hover': { bgcolor: (t) => alpha(t.palette.error.main, 0.14) },
+                          }),
+                        }}
                       >
                         <TableCell>{doc.documentBaseName}</TableCell>
                         <TableCell>

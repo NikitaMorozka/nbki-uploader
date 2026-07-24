@@ -162,7 +162,7 @@ public class FileSystemAfJournalRepository implements AfJournalRepository {
         String phase = ticket1Exists && ticket2Exists ? "done" : ticket1Exists ? "waiting_ticket2" : "waiting_ticket1";
         AfTicketStatusEntry ticket1 = ticket1Exists ? new AfTicketStatusEntry(sentAt, null, null, null, null, null, null) : null;
         AfTicketStatusEntry ticket2 = ticket2Exists ? new AfTicketStatusEntry(sentAt, null, null, null, null, null, null) : null;
-        return new AfDocumentStatus(documentBaseName, year, "legacy", phase, null, null, null, sentAt, null, null, ticket1, ticket2);
+        return new AfDocumentStatus(documentBaseName, year, "legacy", phase, null, null, null, sentAt, null, null, ticket1, ticket2, null, null);
     }
 
     private String fileMTimeIso(Path path) {
@@ -200,7 +200,7 @@ public class FileSystemAfJournalRepository implements AfJournalRepository {
         AfDocumentStatus current = readStatus(documentBaseName, year);
         String now = Instant.now().toString();
         if (current == null) {
-            current = new AfDocumentStatus(documentBaseName, year, null, null, null, now, null, null, null, null, null, null);
+            current = new AfDocumentStatus(documentBaseName, year, null, null, null, now, null, null, null, null, null, null, null, null);
         }
 
         // Смена фазы всегда означает осознанное решение об error (сброс на null у "свежих"
@@ -222,7 +222,9 @@ public class FileSystemAfJournalRepository implements AfJournalRepository {
                 patch.uploadedFilename() != null ? patch.uploadedFilename() : current.uploadedFilename(),
                 nextError,
                 patch.ticket1() != null ? patch.ticket1() : current.ticket1(),
-                patch.ticket2() != null ? patch.ticket2() : current.ticket2()
+                patch.ticket2() != null ? patch.ticket2() : current.ticket2(),
+                patch.retryCount() != null ? patch.retryCount() : current.retryCount(),
+                patch.nextRetryAt() != null ? patch.nextRetryAt() : current.nextRetryAt()
         );
 
         try {
