@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Container, Box, Typography, Tabs, Tab } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import MainPage from './components/MainPage';
-import FraudPage from './components/FraudPage';
 import AfHistoryPage from './components/AfHistoryPage';
 import NbkiSettingsPage from './components/NbkiSettingsPage';
 
@@ -40,7 +39,6 @@ export default function App() {
               indicatorColor="primary"
             >
               <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
-              <Tab value="fraud" label="Отправка информации о мошенничестве" />
               <Tab value="af-history" label="История AF" />
               <Tab
                 value="nbki-settings"
@@ -63,9 +61,6 @@ export default function App() {
       <Container maxWidth="md" sx={{ pb: 4 }}>
         <Box sx={{ display: currentPage === 'main' ? 'block' : 'none' }}>
           <MainPage active={currentPage === 'main'} />
-        </Box>
-        <Box sx={{ display: currentPage === 'fraud' ? 'block' : 'none' }}>
-          <FraudPage active={currentPage === 'fraud'} />
         </Box>
         <Box sx={{ display: currentPage === 'af-history' ? 'block' : 'none' }}>
           <AfHistoryPage />
