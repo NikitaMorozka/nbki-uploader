@@ -3,12 +3,12 @@ import { createTheme } from '@mui/material/styles';
 const theme = createTheme({
   palette: {
     mode: 'light',
-    primary: { main: '#1565c0', light: '#42a5f5', dark: '#0d47a1' },
-    secondary: { main: '#1e88e5', light: '#64b5f6', dark: '#1565c0' },
+    primary: { main: '#c41c1c', light: '#e53935', dark: '#7f0a0a' },
+    secondary: { main: '#00838f', light: '#4fb3bf', dark: '#005662' },
     success: { main: '#2e7d32' },
     warning: { main: '#ed6c02' },
-    error: { main: '#c62828' },
-    background: { default: '#f4f8ff', paper: '#ffffff' },
+    error: { main: '#c41c1c' },
+    background: { default: '#eef2ff', paper: '#ffffff' },
   },
   typography: {
     fontFamily: '"Inter", "Roboto", "Helvetica", "Arial", sans-serif',
@@ -25,8 +25,8 @@ const theme = createTheme({
     MuiCard: {
       styleOverrides: {
         root: {
-          boxShadow: '0 8px 32px rgba(21, 101, 192, 0.12)',
-          border: '1px solid rgba(21, 101, 192, 0.10)',
+          boxShadow: '0 8px 32px rgba(196, 28, 28, 0.08)',
+          border: '1px solid rgba(196, 28, 28, 0.06)',
         },
       },
     },

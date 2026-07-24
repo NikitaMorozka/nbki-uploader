@@ -5,12 +5,14 @@
 
 ## Статус миграции
 
-Проект переписывается с Node.js/Express на **Java (Spring Boot)** по чистой архитектуре.
+Прод-кандидат для перехода с Node.js/Express на **Java (Spring Boot)** по чистой архитектуре.
+Ветка `prod-release-java` — прод-версия на новом Java-бэкенде; `prod-release-node` — прежний
+Node.js-стек, оставлен на случай отката, пока новый стек не проработает в проде достаточно долго.
 
 | Каталог | Роль |
 |---|---|
 | `backend-java/` | **Актуальный бэкенд.** Spring Boot + Gradle, Clean Architecture. Всё новое здесь. |
-| `backend/` | Legacy-реализация на Node.js/Express. Оставлена для сравнения на время миграции, будет удалена после переключения прод-окружения. |
+| `backend/` | Legacy-реализация на Node.js/Express. Оставлена для сравнения/отката, будет удалена после того, как Java-стек проработает в проде достаточно долго. |
 | `frontend/` | React SPA. Общий для обоих бэкендов — REST-контракт идентичен, менять не нужно. |
 
 Ниже описан актуальный стек (`backend-java` + `frontend`).
@@ -182,8 +184,80 @@ Backend слушает `0.0.0.0` по умолчанию (см. `server.address`
 
 ## Деплой
 
-Собранный `backend-java/build/libs/*.jar` — самодостаточный Spring Boot jar, запускается
-`java -jar`. Контейнеризация сознательно не используется: CryptoPro CSP лицензируется на
-конкретную машину/железо и не переносится в образ без потери смысла «самодостаточного
-контейнера» — проще держать `cryptcp`/`certmgr`/`curl-cprocsp` установленными на хосте и
-запускать jar через systemd.
+Собранный `backend-java/build/libs/nbki-uploader.jar` — самодостаточный Spring Boot jar
+(имя файла стабильно между версиями — см. `bootJar` в `build.gradle`), запускается `java -jar`.
+Контейнеризация сознательно не используется: CryptoPro CSP лицензируется на конкретную
+машину/железо и не переносится в образ без потери смысла «самодостаточного контейнера» —
+проще держать `cryptcp`/`certmgr`/`curl-cprocsp` установленными на хосте и запускать jar
+через systemd. Фронтенд — прод-сборка (`npm run build`), раздаётся nginx, `/api` и `/health`
+проксируются на backend. Готовые файлы — в `deploy/`.
+
+### Топология
+
+```
+nginx :80  ──┬─ /            → frontend/dist (статика, npm run build)
+             └─ /api/*, /health → 127.0.0.1:3001 (nbki-backend.service)
+
+nbki-backend.service (systemd) ── java -jar nbki-uploader.jar
+  ├─ читает /etc/nbki-uploader/backend.env
+  ├─ пишет журнал/состояние в DATA_DIR / AF_DATA_DIR (по умолчанию /opt/data-nbki/*)
+  └─ сканирует AF_WATCH_DIR (/opt/data-nbki/share) — сетевая шара, Samba
+```
+
+### 1. Backend — systemd-служба
+
+```bash
+# На сервере, после git pull:
+cd backend-java && ./gradlew bootJar
+
+# Первый раз — создать env-файл вне репозитория:
+sudo mkdir -p /etc/nbki-uploader
+sudo cp .env.example /etc/nbki-uploader/backend.env
+sudo chmod 640 /etc/nbki-uploader/backend.env
+# ... отредактировать /etc/nbki-uploader/backend.env под конкретную площадку/сертификаты
+
+# Установить и включить юнит:
+sudo cp deploy/nbki-backend.service /etc/systemd/system/nbki-backend.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now nbki-backend
+
+# Проверка:
+systemctl status nbki-backend
+journalctl -u nbki-backend -f
+curl -s http://localhost:3001/health
+```
+
+`deploy/nbki-backend.service` запускает jar от имени пользователя, у которого есть доступ к
+хранилищу сертификатов CryptoPro CSP (**проверьте и поправьте `User=`/`Group=` под ваш сервер**
+перед первым запуском — по умолчанию указан `administrator`, как на текущем проде). Перезапуск
+при падении — `Restart=on-failure`, логи — в `journalctl` (не в отдельные файлы).
+
+**Обновление версии на сервере:**
+
+```bash
+git pull
+cd backend-java && ./gradlew bootJar
+sudo systemctl restart nbki-backend
+```
+
+### 2. Frontend — nginx
+
+```bash
+cd frontend && npm install && npm run build   # → frontend/dist
+
+sudo cp deploy/nginx-nbki.conf /etc/nginx/sites-available/nbki-uploader
+sudo ln -sf /etc/nginx/sites-available/nbki-uploader /etc/nginx/sites-enabled/nbki-uploader
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+`deploy/nginx-nbki.conf` ожидает сборку в `/opt/nbki-uploader/frontend/dist` — поправьте `root`,
+если репозиторий развёрнут в другом пути. Обновление после `git pull` — просто `npm run build`
+заново, nginx подхватывает новые файлы из `dist/` без перезапуска (reload нужен только при
+правке самого конфига nginx).
+
+### 3. Откат на Node.js-версию
+
+Прежний Node.js-стек (полностью рабочий, с теми же прод-сертификатами/эндпоинтами) сохранён в
+ветке `prod-release-node` — на случай отката держите на сервере возможность быстро переключиться
+обратно на PM2-процессы `nbki-backend`/`nbki-frontend` из этой ветки, пока новый стек не
+проработает в проде достаточно долго.

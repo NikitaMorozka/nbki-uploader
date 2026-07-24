@@ -25,10 +25,17 @@ export default function App() {
         }}
       >
         <Container maxWidth="md">
-          <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1 }}>
-            <Typography variant="h4" sx={{ fontWeight: 700, textAlign: 'center' }}>
-              ТЕСТОВАЯ ОТПРАВКА НБКИ
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', alignItems: 'center', gap: 2, mb: 1 }}>
+            <Box
+              component="img"
+              src="/logo.png"
+              alt="Venets Bank"
+              sx={{ height: 50, objectFit: 'contain' }}
+            />
+            <Typography variant="h4" sx={{ fontWeight: 700, justifySelf: 'center', textAlign: 'center' }}>
+              Сервис отправки в НБКИ
             </Typography>
+            <Box sx={{ width: 50 }} />
           </Box>
           <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
             <Tabs
@@ -38,7 +45,7 @@ export default function App() {
               textColor="primary"
               indicatorColor="primary"
             >
-              <Tab value="main" label="ТЕСТОВАЯ ОТПРАВКА НБКИ" />
+              <Tab value="main" label="Отправка НБКИ" />
               <Tab value="af-history" label="История AF" />
               <Tab
                 value="nbki-settings"

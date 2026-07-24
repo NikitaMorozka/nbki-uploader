@@ -1,0 +1,47 @@
+# Systemd-юнит для Java-бэкенда (backend-java). Заменяет PM2-процесс "nbki-backend".
+#
+# Установка:
+#   sudo cp deploy/nbki-backend.service /etc/systemd/system/nbki-backend.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now nbki-backend
+#
+# Логи:  journalctl -u nbki-backend -f
+# Статус: systemctl status nbki-backend
+#
+# Перед первым запуском:
+#   1. Собрать jar:      cd backend-java && ./gradlew bootJar
+#   2. Разложить на сервере, например в /opt/nbki-uploader/backend-java/build/libs/nbki-uploader.jar
+#      (имя файла стабильно между версиями — см. bootJar.archiveFileName в build.gradle)
+#   3. Создать /etc/nbki-uploader/backend.env на основе .env.example — держать вне git,
+#      права 640, владелец — тот же пользователь/группа, что ниже в User=/Group=.
+
+[Unit]
+Description=NBKI Uploader — Java backend (Spring Boot)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+
+# Пользователь должен иметь доступ к хранилищу контейнеров CryptoPro CSP (тот же, что
+# используется для cryptcp/certmgr/curl-cprocsp вручную) — на текущем проде это "administrator",
+# проверьте перед запуском (`sudo -u <user> cryptcp -enum -store -uMy` должен видеть сертификаты).
+User=administrator
+Group=administrator
+
+WorkingDirectory=/opt/nbki-uploader/backend-java
+EnvironmentFile=/etc/nbki-uploader/backend.env
+ExecStart=/usr/bin/java -jar /opt/nbki-uploader/backend-java/build/libs/nbki-uploader.jar
+
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=143
+
+# Логи — в journald (journalctl -u nbki-backend), не в отдельные файлы.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nbki-backend
+
+[Install]
+WantedBy=multi-user.target
