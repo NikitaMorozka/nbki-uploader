@@ -13,6 +13,12 @@ public record NbkiSettingsPatch(
         String uploadPathnm,
         List<String> ticketBaseUrls,
         String outPath,
-        Integer afWatchMaxConcurrentJobs
+        Integer afWatchMaxConcurrentJobs,
+        Boolean expressAlertsEnabled,
+        String expressUrl,
+        String expressToken,
+        String expressGroupChatId,
+        String expressMentionUserHuid,
+        String expressMentionUserName
 ) {
 }

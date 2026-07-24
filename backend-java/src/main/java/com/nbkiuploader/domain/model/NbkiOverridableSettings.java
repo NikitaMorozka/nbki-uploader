@@ -24,6 +24,12 @@ public record NbkiOverridableSettings(
         @JsonProperty("nbkiUploadPathnm") String uploadPathnm,
         @JsonProperty("nbkiTicketBaseUrls") List<String> ticketBaseUrls,
         @JsonProperty("nbkiOutPath") String outPath,
-        @JsonProperty("afWatchMaxConcurrentJobs") int afWatchMaxConcurrentJobs
+        @JsonProperty("afWatchMaxConcurrentJobs") int afWatchMaxConcurrentJobs,
+        boolean expressAlertsEnabled,
+        String expressUrl,
+        String expressToken,
+        String expressGroupChatId,
+        String expressMentionUserHuid,
+        String expressMentionUserName
 ) {
 }

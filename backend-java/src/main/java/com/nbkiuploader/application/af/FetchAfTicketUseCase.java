@@ -2,12 +2,14 @@ package com.nbkiuploader.application.af;
 
 import com.nbkiuploader.application.af.dto.AfTicketFetchOutcome;
 import com.nbkiuploader.domain.AfFilenameBuilder;
+import com.nbkiuploader.domain.ExpressAlertMessages;
 import com.nbkiuploader.domain.TicketXmlAnalyzer;
 import com.nbkiuploader.domain.model.HttpFetchResult;
 import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.model.TicketDownloadMeta;
 import com.nbkiuploader.domain.model.TicketPollTarget;
 import com.nbkiuploader.domain.model.af.AfTicketPollPlan;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.af.AfJournalRepository;
 import com.nbkiuploader.domain.port.af.AfSigner;
 import com.nbkiuploader.domain.port.af.AfSubmissionStateRepository;
@@ -44,17 +46,19 @@ public class FetchAfTicketUseCase {
     private final AfJournalRepository journalRepository;
     private final AfSubmissionStateRepository submissionStateRepository;
     private final AppProperties properties;
+    private final ExpressNotifier expressNotifier;
     private final Executor executor;
 
     public FetchAfTicketUseCase(AfTransport transport, AfSigner afSigner, ZstdCompressor compressor,
                                  AfJournalRepository journalRepository, AfSubmissionStateRepository submissionStateRepository,
-                                 AppProperties properties, Executor nbkiTaskExecutor) {
+                                 AppProperties properties, ExpressNotifier expressNotifier, Executor nbkiTaskExecutor) {
         this.transport = transport;
         this.afSigner = afSigner;
         this.compressor = compressor;
         this.journalRepository = journalRepository;
         this.submissionStateRepository = submissionStateRepository;
         this.properties = properties;
+        this.expressNotifier = expressNotifier;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -88,20 +92,20 @@ public class FetchAfTicketUseCase {
             ExtractResult extracted = extractTicketXml(chosen.result().data(), chosen.target().filename(), ticketNumber, resolvedDocumentBaseName);
             String ticketXml = new String(extracted.xmlBytes(), StandardCharsets.UTF_8);
 
-            Boolean acceptanceOk = null;
-            TicketAnalysis analysis = null;
-            if (ticketNumber == 1) {
-                analysis = TicketXmlAnalyzer.analyze(ticketXml);
-                acceptanceOk = TicketXmlAnalyzer.hasAcceptanceStatusOk(ticketXml);
-            }
+            // Ошибки разбираем для любого номера тикета (блок <Errors> одинаково устроен в
+            // тикете 1 и 2) — решение "пропустить тикет 2" в AfWatchScheduler завязано только
+            // на тикет 1, это отдельное бизнес-правило, а не ограничение разбора.
+            TicketAnalysis analysis = TicketXmlAnalyzer.analyze(ticketXml);
+            Boolean acceptanceOk = TicketXmlAnalyzer.hasAcceptanceStatusOk(ticketXml);
 
             journalRepository.saveTicketFile(resolvedDocumentBaseName, ticketNumber, extracted.downloadFilename(), extracted.xmlBytes());
+            expressNotifier.notify(ExpressAlertMessages.ticketReceived(resolvedDocumentBaseName, ticketNumber, analysis));
 
             if (persist == Persist.GLOBAL) {
                 submissionStateRepository.recordTicketDownload(ticketNumber, new TicketDownloadMeta(
                         acceptanceOk, extracted.downloadFilename(), chosen.target().filename(), ticketXml,
-                        analysis != null ? analysis.errorCode() : null,
-                        analysis != null ? analysis.errorMessage() : null
+                        analysis.errorCode(),
+                        analysis.errorMessage()
                 ));
             }
 

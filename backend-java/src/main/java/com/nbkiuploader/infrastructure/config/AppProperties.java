@@ -46,7 +46,8 @@ public record AppProperties(
         String settingsPassword,
 
         String zstdCommand,
-        Af af
+        Af af,
+        Express express
 ) {
     /** Настройки модуля AF (мошенничество) — аналог af*-полей в config.js. */
     public record Af(
@@ -60,6 +61,17 @@ public record AppProperties(
             long watchIntervalMs,
             int watchMaxConcurrentJobs,
             long watchStableDelayMs
+    ) {
+    }
+
+    /** Алерты в мессенджер Express при ошибках обработки — токен/чат переопределяемы на странице настроек. */
+    public record Express(
+            boolean alertsEnabled,
+            String url,
+            String token,
+            String groupChatId,
+            String mentionUserHuid,
+            String mentionUserName
     ) {
     }
 }

@@ -1,5 +1,6 @@
 package com.nbkiuploader.application.nbki.dto;
 
+import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.model.TicketPollTarget;
 
 import java.util.List;
@@ -13,6 +14,7 @@ public record TicketFetchOutcome(
         String downloadFilename,
         boolean usedFallback,
         Boolean acceptanceStatusOk,
+        TicketAnalysis errorInfo,
         String ticketXml,
         byte[] binaryBody,
         String textBody,

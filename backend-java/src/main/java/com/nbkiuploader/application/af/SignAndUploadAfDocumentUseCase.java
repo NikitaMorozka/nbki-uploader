@@ -1,6 +1,8 @@
 package com.nbkiuploader.application.af;
 
+import com.nbkiuploader.domain.ExpressAlertMessages;
 import com.nbkiuploader.domain.model.UploadResult;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.af.AfJournalRepository;
 import com.nbkiuploader.domain.port.af.AfSigner;
 import com.nbkiuploader.domain.port.af.AfTransport;
@@ -29,14 +31,17 @@ public class SignAndUploadAfDocumentUseCase {
     private final AfTransport transport;
     private final AfJournalRepository journalRepository;
     private final AppProperties properties;
+    private final ExpressNotifier expressNotifier;
 
     public SignAndUploadAfDocumentUseCase(AfSigner afSigner, ZstdCompressor compressor, AfTransport transport,
-                                           AfJournalRepository journalRepository, AppProperties properties) {
+                                           AfJournalRepository journalRepository, AppProperties properties,
+                                           ExpressNotifier expressNotifier) {
         this.afSigner = afSigner;
         this.compressor = compressor;
         this.transport = transport;
         this.journalRepository = journalRepository;
         this.properties = properties;
+        this.expressNotifier = expressNotifier;
     }
 
     public record Outcome(boolean success, String statusText, String body, String outputFilename,
@@ -75,10 +80,16 @@ public class SignAndUploadAfDocumentUseCase {
                 }
             }
 
+            expressNotifier.notify(uploadResult.success()
+                    ? ExpressAlertMessages.uploadSuccess(documentBaseName)
+                    : ExpressAlertMessages.uploadFailed(documentBaseName,
+                            uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
+
             return new Outcome(uploadResult.success(), uploadResult.statusText(), uploadResult.body(),
                     outputFilename, documentBaseName, originalName);
         } catch (Exception transformErr) {
             log.error("AF: ошибка подготовки файла", transformErr);
+            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
             return new Outcome(false, "Transform Error", transformErr.getMessage(), null, documentBaseName, originalName);
         } finally {
             deleteQuietly(sigPath);

@@ -1,8 +1,10 @@
 package com.nbkiuploader.application.nbki;
 
+import com.nbkiuploader.domain.ExpressAlertMessages;
 import com.nbkiuploader.domain.model.UploadResult;
 import com.nbkiuploader.domain.port.ArchivePacker;
 import com.nbkiuploader.domain.port.CryptoSigner;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.domain.port.LastUploadedFileStore;
 import com.nbkiuploader.domain.port.NbkiTransport;
@@ -39,13 +41,14 @@ public class UploadNbkiDocumentUseCase {
     private final LastUploadedFileStore lastUploadedFileStore;
     private final AppProperties properties;
     private final NbkiRuntimeSettings settings;
+    private final ExpressNotifier expressNotifier;
     private final Executor executor;
     private final AtomicBoolean jobRunning = new AtomicBoolean(false);
 
     public UploadNbkiDocumentUseCase(CryptoSigner cryptoSigner, ArchivePacker archivePacker, NbkiTransport transport,
                                       JournalRepository journalRepository, SubmissionStateRepository submissionStateRepository,
                                       LastUploadedFileStore lastUploadedFileStore, AppProperties properties,
-                                      NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
+                                      NbkiRuntimeSettings settings, ExpressNotifier expressNotifier, Executor nbkiTaskExecutor) {
         this.cryptoSigner = cryptoSigner;
         this.archivePacker = archivePacker;
         this.transport = transport;
@@ -54,6 +57,7 @@ public class UploadNbkiDocumentUseCase {
         this.lastUploadedFileStore = lastUploadedFileStore;
         this.properties = properties;
         this.settings = settings;
+        this.expressNotifier = expressNotifier;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -115,12 +119,18 @@ public class UploadNbkiDocumentUseCase {
                     outputFilename
             );
 
+            expressNotifier.notify(uploadResult.success()
+                    ? ExpressAlertMessages.uploadSuccess(documentBaseName)
+                    : ExpressAlertMessages.uploadFailed(documentBaseName,
+                            uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
+
             log.info("Фоновая отправка завершена: documentBaseName={}, success={}, outputFilename={}",
                     documentBaseName, uploadResult.success(), outputFilename);
         } catch (Exception transformErr) {
             log.error("Ошибка подготовки файла", transformErr);
             submissionStateRepository.updateUpload("failed", "Ошибка подготовки или отправки",
                     transformErr.getMessage(), false, null, null);
+            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
         } finally {
             cleanup(sigPath, zipPath, encPath);
             deleteJobDir(jobDir);

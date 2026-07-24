@@ -16,15 +16,24 @@ import {
   DialogContentText,
   DialogTitle,
   Divider,
+  FormControlLabel,
   Stack,
+  Switch,
   TextField,
   Typography,
 } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import LockIcon from '@mui/icons-material/Lock';
+import LockOpenIcon from '@mui/icons-material/LockOpen';
 import SaveIcon from '@mui/icons-material/Save';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
-import { getNbkiSettings, updateNbkiSettings, resetNbkiSettings, parseApiError } from '../api/client';
+import {
+  getNbkiSettings,
+  updateNbkiSettings,
+  resetNbkiSettings,
+  revealExpressSettings,
+  parseApiError,
+} from '../api/client';
 
 const EMPTY_FORM = {
   signCert: '',
@@ -37,6 +46,12 @@ const EMPTY_FORM = {
   nbkiTicketBaseUrls: '',
   nbkiOutPath: '',
   afWatchMaxConcurrentJobs: '',
+  expressAlertsEnabled: false,
+  expressUrl: '',
+  expressToken: '',
+  expressGroupChatId: '',
+  expressMentionUserHuid: '',
+  expressMentionUserName: '',
 };
 
 function settingsToForm(settings) {
@@ -51,6 +66,12 @@ function settingsToForm(settings) {
     nbkiTicketBaseUrls: (settings.nbkiTicketBaseUrls || []).join(', '),
     nbkiOutPath: settings.nbkiOutPath || '',
     afWatchMaxConcurrentJobs: settings.afWatchMaxConcurrentJobs ?? '',
+    expressAlertsEnabled: settings.expressAlertsEnabled || false,
+    expressUrl: settings.expressUrl || '',
+    expressToken: settings.expressToken || '',
+    expressGroupChatId: settings.expressGroupChatId || '',
+    expressMentionUserHuid: settings.expressMentionUserHuid || '',
+    expressMentionUserName: settings.expressMentionUserName || '',
   };
 }
 
@@ -150,8 +171,9 @@ export default function NbkiSettingsPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState(EMPTY_FORM);
   const [message, setMessage] = useState(null);
-  const [dialogAction, setDialogAction] = useState(null); // 'save' | 'reset' | null
+  const [dialogAction, setDialogAction] = useState(null); // 'save' | 'reset' | 'reveal-express' | null
   const [dialogError, setDialogError] = useState(null);
+  const [expressRevealed, setExpressRevealed] = useState(false);
   const initialized = useRef(false);
 
   const { data, isLoading, error: loadError } = useQuery({
@@ -172,6 +194,7 @@ export default function NbkiSettingsPage() {
     mutationFn: updateNbkiSettings,
     onSuccess: (result) => {
       setForm(settingsToForm(result.settings));
+      setExpressRevealed(false);
       setMessage({ severity: 'success', text: 'Настройки сохранены и применены' });
       queryClient.setQueryData(['nbki-settings'], (prev) => ({ ...prev, settings: result.settings }));
       setDialogAction(null);
@@ -185,8 +208,29 @@ export default function NbkiSettingsPage() {
     mutationFn: resetNbkiSettings,
     onSuccess: (result) => {
       setForm(settingsToForm(result.settings));
+      setExpressRevealed(false);
       setMessage({ severity: 'success', text: 'Настройки сброшены к значениям из .env' });
       queryClient.setQueryData(['nbki-settings'], (prev) => ({ ...prev, settings: result.settings }));
+      setDialogAction(null);
+    },
+    onError: (err) => {
+      setDialogError(parseApiError(err).message);
+    },
+  });
+
+  const revealMutation = useMutation({
+    mutationFn: revealExpressSettings,
+    onSuccess: (result) => {
+      setForm((prev) => ({
+        ...prev,
+        expressAlertsEnabled: result.settings.expressAlertsEnabled ?? prev.expressAlertsEnabled,
+        expressUrl: result.settings.expressUrl || '',
+        expressToken: result.settings.expressToken || '',
+        expressGroupChatId: result.settings.expressGroupChatId || '',
+        expressMentionUserHuid: result.settings.expressMentionUserHuid || '',
+        expressMentionUserName: result.settings.expressMentionUserName || '',
+      }));
+      setExpressRevealed(true);
       setDialogAction(null);
     },
     onError: (err) => {
@@ -217,6 +261,8 @@ export default function NbkiSettingsPage() {
       updateMutation.mutate({ ...form, password });
     } else if (dialogAction === 'reset') {
       resetMutation.mutate(password);
+    } else if (dialogAction === 'reveal-express') {
+      revealMutation.mutate(password);
     }
   };
 
@@ -228,7 +274,12 @@ export default function NbkiSettingsPage() {
     );
   }
 
-  const pending = updateMutation.isPending || resetMutation.isPending;
+  const pending = updateMutation.isPending || resetMutation.isPending || revealMutation.isPending;
+  const dialogLabels = {
+    save: 'сохранить настройки',
+    reset: 'сбросить настройки к значениям из .env',
+    'reveal-express': 'посмотреть и изменить настройки Express',
+  };
 
   return (
     <Stack spacing={3}>
@@ -358,6 +409,93 @@ export default function NbkiSettingsPage() {
             />
           </Stack>
 
+          <Divider sx={{ mb: 3, mt: 2 }} />
+
+          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
+            <Typography variant="subtitle2">Алерты в Express</Typography>
+            <Chip
+              icon={expressRevealed ? <LockOpenIcon /> : <LockIcon />}
+              label={expressRevealed ? 'Раскрыто' : 'Скрыто паролем'}
+              size="small"
+              color={expressRevealed ? 'success' : 'default'}
+              variant="outlined"
+            />
+            {!expressRevealed && (
+              <Button
+                size="small"
+                variant="text"
+                startIcon={<LockIcon fontSize="small" />}
+                onClick={() => openDialog('reveal-express')}
+                disabled={pending}
+              >
+                Показать / изменить
+              </Button>
+            )}
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            При ошибке отправки или ошибке в тикете (какой документ, какой тикет, какая ошибка) —
+            сообщение уходит в группу Express. Токен и адрес чата скрыты звёздочками, пока не введён пароль.
+          </Typography>
+
+          <FormControlLabel
+            sx={{ mb: 2 }}
+            control={
+              <Switch
+                checked={form.expressAlertsEnabled}
+                onChange={(event) => handleField('expressAlertsEnabled')(event.target.checked)}
+              />
+            }
+            label="Включить алерты в Express"
+          />
+
+          <Stack spacing={2} sx={{ mb: 1 }}>
+            <TextField
+              size="small"
+              fullWidth
+              label="EXPRESS_URL"
+              value={form.expressUrl}
+              onChange={handleTextField('expressUrl')}
+              disabled={!expressRevealed}
+              placeholder="https://e.venets-bank.ru"
+            />
+            <TextField
+              size="small"
+              fullWidth
+              label="EXPRESS_TOKEN — токен бота"
+              value={form.expressToken}
+              onChange={handleTextField('expressToken')}
+              disabled={!expressRevealed}
+            />
+            <TextField
+              size="small"
+              fullWidth
+              label="EXPRESS_GROUP_CHAT_ID"
+              value={form.expressGroupChatId}
+              onChange={handleTextField('expressGroupChatId')}
+              disabled={!expressRevealed}
+            />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <TextField
+                size="small"
+                fullWidth
+                label="EXPRESS_MENTION_USER_HUID"
+                value={form.expressMentionUserHuid}
+                onChange={handleTextField('expressMentionUserHuid')}
+                disabled={!expressRevealed}
+                helperText="Кого упомянуть (@) в алерте"
+              />
+              <TextField
+                size="small"
+                fullWidth
+                label="EXPRESS_MENTION_USER_NAME"
+                value={form.expressMentionUserName}
+                onChange={handleTextField('expressMentionUserName')}
+                disabled={!expressRevealed}
+                helperText="Отображаемое имя упомянутого"
+              />
+            </Stack>
+          </Stack>
+
           {message && (
             <Alert severity={message.severity} sx={{ mt: 2 }} onClose={() => setMessage(null)}>
               {message.text}
@@ -388,7 +526,7 @@ export default function NbkiSettingsPage() {
 
       <PasswordDialog
         open={dialogAction !== null}
-        actionLabel={dialogAction === 'reset' ? 'сбросить настройки к значениям из .env' : 'сохранить настройки'}
+        actionLabel={dialogLabels[dialogAction] || 'сохранить настройки'}
         pending={pending}
         error={dialogError}
         onConfirm={handleConfirmDialog}

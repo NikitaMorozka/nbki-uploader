@@ -8,6 +8,8 @@ import com.nbkiuploader.domain.model.af.AfDocumentStatus;
 import com.nbkiuploader.domain.model.af.AfStatusPatch;
 import com.nbkiuploader.domain.model.af.AfTicketStatusEntry;
 import com.nbkiuploader.domain.model.af.AfWatchStatus;
+import com.nbkiuploader.domain.ExpressAlertMessages;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.af.AfJournalRepository;
 import com.nbkiuploader.domain.port.af.AfWatchStateStore;
 import com.nbkiuploader.infrastructure.config.AppProperties;
@@ -64,6 +66,7 @@ public class AfWatchScheduler {
     private final AfWatchStateStore watchStateStore;
     private final AppProperties properties;
     private final NbkiRuntimeSettings settings;
+    private final ExpressNotifier expressNotifier;
     private final Executor executor;
 
     private final AtomicInteger activeJobs = new AtomicInteger(0);
@@ -74,12 +77,14 @@ public class AfWatchScheduler {
 
     public AfWatchScheduler(SignAndUploadAfDocumentUseCase uploadUseCase, FetchAfTicketUseCase fetchTicketUseCase,
                              AfJournalRepository journalRepository, AfWatchStateStore watchStateStore,
-                             AppProperties properties, NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
+                             AppProperties properties, NbkiRuntimeSettings settings, ExpressNotifier expressNotifier,
+                             Executor nbkiTaskExecutor) {
         this.uploadUseCase = uploadUseCase;
         this.fetchTicketUseCase = fetchTicketUseCase;
         this.journalRepository = journalRepository;
         this.watchStateStore = watchStateStore;
         this.properties = properties;
+        this.expressNotifier = expressNotifier;
         this.settings = settings;
         this.executor = nbkiTaskExecutor;
     }
@@ -344,6 +349,7 @@ public class AfWatchScheduler {
             String message = "Тикет " + ticketNumber + " не стал доступен за " + (MAX_TICKET_WAIT_MS / 60000) + " мин";
             journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
+            expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
             log.warn("AF watch: {} : uploadedFilename={}, documentBaseName={}", message, p.uploadedFilename(), p.documentBaseName());
         }
         // иначе оставляем в карте — проверим на следующем цикле

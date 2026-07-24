@@ -43,12 +43,17 @@ public class NbkiRuntimeSettings {
     private static final int MIN_AF_WATCH_CONCURRENT_JOBS = 1;
     private static final int MAX_AF_WATCH_CONCURRENT_JOBS = 50;
 
+    /** Значение, которое отдаётся вместо секретных полей Express на обычном GET настроек. */
+    public static final String MASKED_VALUE = "••••••••";
+
     private NbkiOverridableSettings envDefaults() {
         return new NbkiOverridableSettings(
                 properties.signCert(), properties.encryptCert(), properties.decryptThumbprint(),
                 properties.curlCprocspCert(), properties.baseUrl(), properties.uploadPath(),
                 properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath(),
-                properties.af().watchMaxConcurrentJobs());
+                properties.af().watchMaxConcurrentJobs(),
+                properties.express().alertsEnabled(), properties.express().url(), properties.express().token(),
+                properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName());
     }
 
     private NbkiOverridableSettings loadInitial() {
@@ -77,7 +82,13 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.uploadPathnm(), base.uploadPathnm()),
                 saved.ticketBaseUrls() != null && !saved.ticketBaseUrls().isEmpty() ? saved.ticketBaseUrls() : base.ticketBaseUrls(),
                 nonBlankOr(saved.outPath(), base.outPath()),
-                saved.afWatchMaxConcurrentJobs() > 0 ? saved.afWatchMaxConcurrentJobs() : base.afWatchMaxConcurrentJobs()
+                saved.afWatchMaxConcurrentJobs() > 0 ? saved.afWatchMaxConcurrentJobs() : base.afWatchMaxConcurrentJobs(),
+                saved.expressAlertsEnabled(),
+                nonBlankOr(saved.expressUrl(), base.expressUrl()),
+                nonBlankOr(saved.expressToken(), base.expressToken()),
+                nonBlankOr(saved.expressGroupChatId(), base.expressGroupChatId()),
+                nonBlankOr(saved.expressMentionUserHuid(), base.expressMentionUserHuid()),
+                nonBlankOr(saved.expressMentionUserName(), base.expressMentionUserName())
         );
     }
 
@@ -127,8 +138,52 @@ public class NbkiRuntimeSettings {
         return current.afWatchMaxConcurrentJobs();
     }
 
+    public boolean expressAlertsEnabled() {
+        return current.expressAlertsEnabled();
+    }
+
+    public String expressUrl() {
+        return current.expressUrl();
+    }
+
+    public String expressToken() {
+        return current.expressToken();
+    }
+
+    public String expressGroupChatId() {
+        return current.expressGroupChatId();
+    }
+
+    public String expressMentionUserHuid() {
+        return current.expressMentionUserHuid();
+    }
+
+    public String expressMentionUserName() {
+        return current.expressMentionUserName();
+    }
+
+    /** Полные значения без маскировки — только для password-gated reveal-эндпоинта. */
     public NbkiOverridableSettings getSettings() {
         return current;
+    }
+
+    /**
+     * То же самое, что {@link #getSettings()}, но с секретными полями Express, заменёнными на
+     * {@link #MASKED_VALUE} — то, что видно на странице настроек без раскрытия паролем.
+     */
+    public NbkiOverridableSettings getMaskedSettings() {
+        NbkiOverridableSettings s = current;
+        return new NbkiOverridableSettings(
+                s.signCert(), s.encryptCert(), s.decryptThumbprint(), s.curlCprocspCert(),
+                s.baseUrl(), s.uploadPath(), s.uploadPathnm(), s.ticketBaseUrls(), s.outPath(),
+                s.afWatchMaxConcurrentJobs(), s.expressAlertsEnabled(),
+                maskIfSet(s.expressUrl()), maskIfSet(s.expressToken()), maskIfSet(s.expressGroupChatId()),
+                maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName())
+        );
+    }
+
+    private String maskIfSet(String value) {
+        return value != null && !value.isBlank() ? MASKED_VALUE : "";
     }
 
     public List<CertificateStore.CertificateInfo> getCertificates() {
@@ -151,7 +206,13 @@ public class NbkiRuntimeSettings {
                 trimmedOrCurrent(patch.uploadPathnm(), current.uploadPathnm(), false),
                 nonEmptyListOrCurrent(patch.ticketBaseUrls(), current.ticketBaseUrls()),
                 trimmedOrCurrent(patch.outPath(), current.outPath(), false),
-                clampConcurrentJobsOrCurrent(patch.afWatchMaxConcurrentJobs(), current.afWatchMaxConcurrentJobs())
+                clampConcurrentJobsOrCurrent(patch.afWatchMaxConcurrentJobs(), current.afWatchMaxConcurrentJobs()),
+                patch.expressAlertsEnabled() != null ? patch.expressAlertsEnabled() : current.expressAlertsEnabled(),
+                secretOrCurrent(patch.expressUrl(), current.expressUrl()),
+                secretOrCurrent(patch.expressToken(), current.expressToken()),
+                secretOrCurrent(patch.expressGroupChatId(), current.expressGroupChatId()),
+                secretOrCurrent(patch.expressMentionUserHuid(), current.expressMentionUserHuid()),
+                secretOrCurrent(patch.expressMentionUserName(), current.expressMentionUserName())
         );
         persist();
         log.info("NBKI настройки: обновлены");
@@ -184,6 +245,19 @@ public class NbkiRuntimeSettings {
 
     private String trimTrailingSlash(String value) {
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    /**
+     * Для секретных полей Express: null — поле не пришло в patch, не трогаем; ровно
+     * {@link #MASKED_VALUE} — фронтенд просто вернул маску не раскрыв значение (не был введён
+     * пароль на reveal), тоже не трогаем; иначе — новое значение, в т.ч. пустая строка, чтобы
+     * можно было явно очистить поле.
+     */
+    private String secretOrCurrent(String value, String currentValue) {
+        if (value == null || MASKED_VALUE.equals(value)) {
+            return currentValue;
+        }
+        return value.trim();
     }
 
     private int clampConcurrentJobsOrCurrent(Integer value, int currentValue) {

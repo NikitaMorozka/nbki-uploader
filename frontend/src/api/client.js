@@ -140,6 +140,11 @@ export async function resetNbkiSettings(password) {
   return data;
 }
 
+export async function revealExpressSettings(password) {
+  const { data } = await api.post('/nbki/settings/express/reveal', { password });
+  return data;
+}
+
 export async function searchJournal(query) {
   const { data } = await api.get('/journal/search', { params: { q: query } });
   return data;

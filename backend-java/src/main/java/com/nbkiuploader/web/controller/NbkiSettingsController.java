@@ -2,7 +2,6 @@ package com.nbkiuploader.web.controller;
 
 import com.nbkiuploader.domain.model.NbkiOverridableSettings;
 import com.nbkiuploader.domain.model.NbkiSettingsPatch;
-import com.nbkiuploader.domain.port.CertificateStore;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Настройки НБКИ (сертификаты, адреса отправки/опроса) — аналог /nbki/settings* из api.js. */
+/** Настройки НБКИ (сертификаты, адреса отправки/опроса, Express-алерты) — аналог /nbki/settings* из api.js. */
 @RestController
 public class NbkiSettingsController {
 
@@ -30,9 +29,28 @@ public class NbkiSettingsController {
     public Map<String, Object> get() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", true);
-        body.put("settings", settings.getSettings());
+        body.put("settings", settings.getMaskedSettings());
         body.put("certificates", settings.getCertificates());
         return body;
+    }
+
+    /** Раскрыть реальные значения секретных полей Express — требует пароль, как и изменение. */
+    @PostMapping("/api/nbki/settings/express/reveal")
+    public ResponseEntity<Map<String, Object>> revealExpress(@RequestBody Map<String, Object> requestBody) {
+        String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
+        if (!settings.verifyPassword(password)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
+        }
+
+        NbkiOverridableSettings full = settings.getSettings();
+        Map<String, Object> express = new LinkedHashMap<>();
+        express.put("expressAlertsEnabled", full.expressAlertsEnabled());
+        express.put("expressUrl", full.expressUrl());
+        express.put("expressToken", full.expressToken());
+        express.put("expressGroupChatId", full.expressGroupChatId());
+        express.put("expressMentionUserHuid", full.expressMentionUserHuid());
+        express.put("expressMentionUserName", full.expressMentionUserName());
+        return ResponseEntity.ok(Map.of("success", true, "settings", express));
     }
 
     @PutMapping("/api/nbki/settings")
@@ -43,8 +61,8 @@ public class NbkiSettingsController {
         }
 
         try {
-            NbkiOverridableSettings updated = settings.updateSettings(patchFrom(requestBody));
-            return ResponseEntity.ok(Map.of("success", true, "settings", updated));
+            settings.updateSettings(patchFrom(requestBody));
+            return ResponseEntity.ok(Map.of("success", true, "settings", settings.getMaskedSettings()));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -58,8 +76,8 @@ public class NbkiSettingsController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
         }
 
-        NbkiOverridableSettings reset = settings.resetToDefaults();
-        return ResponseEntity.ok(Map.of("success", true, "settings", reset));
+        settings.resetToDefaults();
+        return ResponseEntity.ok(Map.of("success", true, "settings", settings.getMaskedSettings()));
     }
 
     @SuppressWarnings("unchecked")
@@ -82,7 +100,13 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("nbkiUploadPathnm")),
                 ticketBaseUrls,
                 stringOrNull(body.get("nbkiOutPath")),
-                integerOrNull(body.get("afWatchMaxConcurrentJobs"))
+                integerOrNull(body.get("afWatchMaxConcurrentJobs")),
+                booleanOrNull(body.get("expressAlertsEnabled")),
+                stringOrNull(body.get("expressUrl")),
+                stringOrNull(body.get("expressToken")),
+                stringOrNull(body.get("expressGroupChatId")),
+                stringOrNull(body.get("expressMentionUserHuid")),
+                stringOrNull(body.get("expressMentionUserName"))
         );
     }
 
@@ -98,5 +122,11 @@ public class NbkiSettingsController {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private Boolean booleanOrNull(Object value) {
+        if (value == null) return null;
+        if (value instanceof Boolean bool) return bool;
+        return Boolean.parseBoolean(String.valueOf(value).trim());
     }
 }

@@ -54,6 +54,14 @@ nbki:
     watch-max-concurrent-jobs: ${AF_WATCH_MAX_CONCURRENT_JOBS:3}
     watch-stable-delay-ms: ${AF_WATCH_STABLE_DELAY_MS:5000}
 
+  express:
+    alerts-enabled: ${EXPRESS_ALERTS_ENABLED:false}
+    url: ${EXPRESS_URL:}
+    token: ${EXPRESS_TOKEN:}
+    group-chat-id: ${EXPRESS_GROUP_CHAT_ID:}
+    mention-user-huid: ${EXPRESS_MENTION_USER_HUID:}
+    mention-user-name: ${EXPRESS_MENTION_USER_NAME:}
+
 spring:
   servlet:
     multipart:

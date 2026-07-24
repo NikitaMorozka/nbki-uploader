@@ -1,6 +1,7 @@
 package com.nbkiuploader.application.nbki;
 
 import com.nbkiuploader.application.nbki.dto.TicketFetchOutcome;
+import com.nbkiuploader.domain.ExpressAlertMessages;
 import com.nbkiuploader.domain.TicketFilenameBuilder;
 import com.nbkiuploader.domain.TicketXmlAnalyzer;
 import com.nbkiuploader.domain.model.HttpFetchResult;
@@ -9,6 +10,7 @@ import com.nbkiuploader.domain.model.TicketDownloadMeta;
 import com.nbkiuploader.domain.model.TicketPollPlan;
 import com.nbkiuploader.domain.model.TicketPollTarget;
 import com.nbkiuploader.domain.port.CryptoSigner;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
@@ -44,17 +46,19 @@ public class FetchNbkiTicketUseCase {
     private final SubmissionStateRepository submissionStateRepository;
     private final AppProperties properties;
     private final NbkiRuntimeSettings settings;
+    private final ExpressNotifier expressNotifier;
     private final Executor executor;
 
     public FetchNbkiTicketUseCase(NbkiTransport transport, CryptoSigner cryptoSigner, JournalRepository journalRepository,
                                    SubmissionStateRepository submissionStateRepository, AppProperties properties,
-                                   NbkiRuntimeSettings settings, Executor nbkiTaskExecutor) {
+                                   NbkiRuntimeSettings settings, ExpressNotifier expressNotifier, Executor nbkiTaskExecutor) {
         this.transport = transport;
         this.cryptoSigner = cryptoSigner;
         this.journalRepository = journalRepository;
         this.submissionStateRepository = submissionStateRepository;
         this.properties = properties;
         this.settings = settings;
+        this.expressNotifier = expressNotifier;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -85,15 +89,15 @@ public class FetchNbkiTicketUseCase {
             DecryptResult decrypted = decryptTicket(chosen.result().data(), chosen.target().filename(), ticketNumber);
             String ticketXml = ZipXmlExtractor.extractFirstXml(decrypted.data());
 
-            Boolean acceptanceOk = null;
-            TicketAnalysis analysis = null;
-            if (ticketNumber == 1) {
-                analysis = TicketXmlAnalyzer.analyze(ticketXml);
-                acceptanceOk = TicketXmlAnalyzer.hasAcceptanceStatusOk(ticketXml);
-            }
+            // Ошибки разбираем для любого номера тикета (блок <Errors> устроен одинаково
+            // в тикете 1 и 2) — но решение "пропустить тикет 2" остаётся завязано только на
+            // тикет 1, это бизнес-правило НБКИ, а не ограничение разбора.
+            TicketAnalysis analysis = TicketXmlAnalyzer.analyze(ticketXml);
+            Boolean acceptanceOk = TicketXmlAnalyzer.hasAcceptanceStatusOk(ticketXml);
 
             if (documentBaseName != null) {
                 journalRepository.saveTicketZip(documentBaseName, ticketNumber, decrypted.data());
+                expressNotifier.notify(ExpressAlertMessages.ticketReceived(documentBaseName, ticketNumber, analysis));
             }
 
             submissionStateRepository.recordTicketDownload(ticketNumber, new TicketDownloadMeta(
@@ -101,12 +105,12 @@ public class FetchNbkiTicketUseCase {
                     decrypted.downloadFilename(),
                     chosen.target().filename(),
                     ticketXml,
-                    analysis != null ? analysis.errorCode() : null,
-                    analysis != null ? analysis.errorMessage() : null
+                    analysis.errorCode(),
+                    analysis.errorMessage()
             ));
 
             return new TicketFetchOutcome(200, "OK", false, true, decrypted.downloadFilename(), usedFallback,
-                    acceptanceOk, ticketXml, decrypted.data(), null, plan.targets(),
+                    acceptanceOk, analysis, ticketXml, decrypted.data(), null, plan.targets(),
                     chosen.target().url(), chosen.target().host(), attemptSummaries);
         }
 
@@ -115,7 +119,7 @@ public class FetchNbkiTicketUseCase {
         String statusText = chosen != null ? chosen.result().statusText() : "Not Found";
 
         return new TicketFetchOutcome(status, statusText, allNotReady, false, null, usedFallback,
-                null, null, null, null, plan.targets(), null, null, attemptSummaries);
+                null, null, null, null, null, plan.targets(), null, null, attemptSummaries);
     }
 
     private DecryptResult decryptTicket(byte[] rawData, String rawFilename, int ticketNumber) {

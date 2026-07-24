@@ -2,6 +2,8 @@ package com.nbkiuploader.domain;
 
 import com.nbkiuploader.domain.model.TicketAnalysis;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,11 +45,33 @@ public final class TicketXmlAnalyzer {
         }
 
         String source = hasErrorsBlock ? errorsMatcher.group(1) : xml;
-        Matcher codeMatcher = ERROR_CODE.matcher(source);
-        Matcher messageMatcher = ERROR_MESSAGE.matcher(source);
+        List<String> codes = findAll(ERROR_CODE, source);
+        List<String> messages = findAll(ERROR_MESSAGE, source);
 
-        String code = codeMatcher.find() ? codeMatcher.group(1).trim() : null;
-        String message = messageMatcher.find() ? messageMatcher.group(1).trim() : null;
-        return TicketAnalysis.error(code, message);
+        // Один блок <Errors> может нести несколько ошибок разом (в т.ч. как несколько плоских
+        // пар errorCode/errorMessage, так и обёрнутых в отдельные под-элементы) — сопоставляем
+        // по порядку появления, это верно для обоих вариантов разметки.
+        int count = Math.max(codes.size(), messages.size());
+        List<TicketAnalysis.TicketError> errors = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            errors.add(new TicketAnalysis.TicketError(
+                    i < codes.size() ? codes.get(i) : null,
+                    i < messages.size() ? messages.get(i) : null));
+        }
+        if (errors.isEmpty()) {
+            // acceptanceStatusFail стоит, но errorCode/errorMessage почему-то не нашлись —
+            // всё равно сообщаем как ошибку, просто без деталей.
+            errors.add(new TicketAnalysis.TicketError(null, null));
+        }
+        return TicketAnalysis.error(errors);
+    }
+
+    private static List<String> findAll(Pattern pattern, String source) {
+        List<String> results = new ArrayList<>();
+        Matcher matcher = pattern.matcher(source);
+        while (matcher.find()) {
+            results.add(matcher.group(1).trim());
+        }
+        return results;
     }
 }
