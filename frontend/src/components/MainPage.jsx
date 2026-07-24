@@ -213,7 +213,7 @@ export default function MainPage({ active = true }) {
               autoPolling: false,
             },
           }));
-          return;
+          return null;
         }
 
         setTicketStates((prev) => ({
@@ -227,6 +227,7 @@ export default function MainPage({ active = true }) {
             downloadFilename: data.downloadFilename,
             contentType: data.contentType || 'application/zip',
             acceptanceStatusOK: data.acceptanceStatusOK,
+            errorInfo: data.errorInfo,
             usedFallback: data.usedFallback,
             fetchedUrl: data.fetchedUrl,
             fetchedHost: data.fetchedHost,
@@ -238,6 +239,7 @@ export default function MainPage({ active = true }) {
         }));
         queryClient.invalidateQueries({ queryKey: ['last-file'] });
         showNotification(data.message, 'success');
+        return data;
       } catch (error) {
         const err = parseApiError(error);
         setTicketStates((prev) => ({
@@ -253,15 +255,36 @@ export default function MainPage({ active = true }) {
         }));
         setGlobalError(err);
         showNotification(err.message, 'error');
+        return null;
       }
     },
     [pollTicketUntilReady, queryClient]
   );
 
   const startAutoPolling = useCallback(() => {
-    handleFetchTicket(1, { manual: false });
     if (ticketCount >= 2) {
+      handleFetchTicket(1, { manual: false }).then((data) => {
+        if (data?.errorInfo?.hasError) {
+          // Тикет 1 содержит ошибку — тикет 2 по правилам НБКИ не придёт, ждать его бессмысленно.
+          pollAbortRef.current[2] = true;
+          setTicketStates((prev) => {
+            if (prev[2]?.success) return prev; // тикет 2 уже пришёл раньше — не затираем результат
+            return {
+              ...prev,
+              2: {
+                ...prev[2],
+                loading: false,
+                autoPolling: false,
+                skipped: true,
+                statusMessage: 'Тикет 1 содержит ошибку — тикет 2 не запрашивается (не придёт)',
+              },
+            };
+          });
+        }
+      });
       handleFetchTicket(2, { manual: false });
+    } else {
+      handleFetchTicket(1, { manual: false });
     }
   }, [handleFetchTicket, ticketCount]);
 

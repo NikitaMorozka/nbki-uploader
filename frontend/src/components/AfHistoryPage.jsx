@@ -435,7 +435,7 @@ function ManualAfUploadSection({ onUploaded }) {
               autoPolling: false,
             },
           }));
-          return;
+          return null;
         }
 
         setTicketStates((prev) => ({
@@ -449,6 +449,7 @@ function ManualAfUploadSection({ onUploaded }) {
             downloadFilename: data.downloadFilename,
             contentType: data.contentType || 'application/xml',
             acceptanceStatusOK: data.acceptanceStatusOK,
+            errorInfo: data.errorInfo,
             fetchedUrl: data.fetchedUrl,
             fetchedHost: data.fetchedHost,
             ticketUrls: data.ticketUrls,
@@ -459,6 +460,7 @@ function ManualAfUploadSection({ onUploaded }) {
         }));
         queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
         onUploaded?.();
+        return data;
       } catch (error) {
         const err = parseApiError(error);
         setTicketStates((prev) => ({
@@ -473,15 +475,36 @@ function ManualAfUploadSection({ onUploaded }) {
           },
         }));
         setGlobalError(err);
+        return null;
       }
     },
     [pollTicketUntilReady, queryClient, onUploaded]
   );
 
   const startAutoPolling = useCallback(() => {
-    handleFetchTicket(1, { manual: false });
     if (ticketCount >= 2) {
+      handleFetchTicket(1, { manual: false }).then((data) => {
+        if (data?.errorInfo?.hasError) {
+          // Тикет 1 содержит ошибку — тикет 2 по правилам НБКИ не придёт, ждать его бессмысленно.
+          pollAbortRef.current[2] = true;
+          setTicketStates((prev) => {
+            if (prev[2]?.success) return prev; // тикет 2 уже пришёл раньше — не затираем результат
+            return {
+              ...prev,
+              2: {
+                ...prev[2],
+                loading: false,
+                autoPolling: false,
+                skipped: true,
+                statusMessage: 'Тикет 1 содержит ошибку — тикет 2 не запрашивается (не придёт)',
+              },
+            };
+          });
+        }
+      });
       handleFetchTicket(2, { manual: false });
+    } else {
+      handleFetchTicket(1, { manual: false });
     }
   }, [handleFetchTicket, ticketCount]);
 

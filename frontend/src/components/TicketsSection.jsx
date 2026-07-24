@@ -64,10 +64,20 @@ function TicketStatus({ status, intervalMs }) {
     return <Chip icon={<TouchAppIcon />} label="Ручной опрос" size="small" color="info" />;
   }
 
+  if (status.skipped) {
+    return <Chip icon={<InfoIcon />} label="Не запрашивается (ошибка в тикете 1)" size="small" color="default" />;
+  }
+
   if (status.success) {
+    const hasError = status.errorInfo?.hasError;
     return (
       <Stack direction="row" spacing={1} flexWrap="wrap">
-        <Chip icon={<CheckCircleIcon />} label="Получен" color="success" size="small" />
+        <Chip
+          icon={hasError ? <ErrorIcon /> : <CheckCircleIcon />}
+          label={hasError ? `Получен, ошибка (код ${status.errorInfo.errorCode ?? '?'})` : 'Получен'}
+          color={hasError ? 'error' : 'success'}
+          size="small"
+        />
         {status.acceptanceStatusOK && (
           <Chip label="acceptanceStatusOK" color="success" variant="outlined" size="small" />
         )}

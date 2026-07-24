@@ -93,6 +93,7 @@ public class NbkiTicketController {
         payload.put("ticketNumber", ticketNumber);
         payload.put("filename", lastFile.get());
         payload.put("acceptanceStatusOK", result.acceptanceStatusOk());
+        payload.put("errorInfo", result.errorInfo());
         payload.put("usedFallback", result.usedFallback());
         payload.put("notReady", result.notReady());
         payload.put("submission", submissionStateRepository.getState());
