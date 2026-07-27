@@ -23,6 +23,13 @@ public interface AfJournalRepository {
     /** Сохраняет уже подписанный файл в папку документа (вызывается только после успешной отправки). */
     void saveUploadFile(String documentBaseName, String filename, byte[] data);
 
+    /**
+     * Сохраняет исходный (неподписанный) XML в папку документа — как у НБКИ, где {doc}.zip
+     * хранит и исходник, и подписанную версию. Раньше для AF исходник нигде не оставался, только
+     * в рабочей под-папке share, которая удалялась сразу после отправки.
+     */
+    void saveOriginalXml(String documentBaseName, String filename, byte[] data);
+
     /** Сохраняет полученный тикет (XML) в папку документа. */
     void saveTicketFile(String documentBaseName, int ticketNumber, String filename, byte[] data);
 

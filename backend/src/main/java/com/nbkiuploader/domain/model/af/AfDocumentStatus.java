@@ -15,6 +15,7 @@ public record AfDocumentStatus(
         AfTicketStatusEntry ticket1,
         AfTicketStatusEntry ticket2,
         Integer retryCount,
-        String nextRetryAt
+        String nextRetryAt,
+        String pendingCleanupPath
 ) {
 }

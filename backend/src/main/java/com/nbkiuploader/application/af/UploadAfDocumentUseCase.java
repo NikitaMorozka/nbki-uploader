@@ -60,13 +60,23 @@ public class UploadAfDocumentUseCase {
         String year = String.valueOf(Year.now().getValue());
         submissionStateRepository.updateUpload("processing", "Сжатие zstd, подпись CAdES-T и отправка…", null, null, null, null);
         journalRepository.writeStatus(documentBaseName, year,
-                new AfStatusPatch("manual", "processing", originalName, null, null, null, null, null, null, null));
+                new AfStatusPatch("manual", "processing", originalName, null, null, null, null, null, null, null, null));
 
         try {
             SignAndUploadAfDocumentUseCase.Outcome result = signAndUploadUseCase.upload(xmlPath, originalName);
 
             if (result.outputFilename() != null) {
                 lastUploadedFileStore.saveLastUploadedFile(result.outputFilename());
+            }
+
+            if (result.success()) {
+                // Как у НБКИ (zip хранит и исходник, и подписанную версию) — исходный XML тоже
+                // остаётся в журнале, а не только итоговый подписанный/сжатый файл.
+                try {
+                    journalRepository.saveOriginalXml(documentBaseName, originalName, Files.readAllBytes(xmlPath));
+                } catch (IOException e) {
+                    log.warn("AF: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
+                }
             }
 
             String errorMessage = result.success() ? null : (result.body() != null ? result.body() : result.statusText());
@@ -83,7 +93,7 @@ public class UploadAfDocumentUseCase {
                     errorMessage,
                     result.success() ? Instant.now().toString() : null,
                     result.outputFilename(),
-                    null, null, null, null));
+                    null, null, null, null, null));
 
             log.info("AF: фоновая отправка завершена: documentBaseName={}, success={}, outputFilename={}",
                     documentBaseName, result.success(), result.outputFilename());
