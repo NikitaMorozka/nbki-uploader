@@ -43,6 +43,7 @@ public class CurlCprocspAfTransport implements AfTransport {
             List<String> args = new ArrayList<>();
             args.add(properties.curlCprocspCommand());
             appendTlsArgs(args);
+            appendMaxTime(args, properties.uploadTimeoutMs());
             args.add("-X");
             args.add("POST");
             args.add("-H");
@@ -86,6 +87,7 @@ public class CurlCprocspAfTransport implements AfTransport {
         List<String> args = new ArrayList<>();
         args.add(properties.curlCprocspCommand());
         appendTlsArgs(args);
+        appendMaxTime(args, properties.requestTimeoutMs());
         args.add("-w");
         args.add("\nHTTP_CODE:%{http_code}");
         args.add("-o");
@@ -168,5 +170,16 @@ public class CurlCprocspAfTransport implements AfTransport {
 
     private boolean isSet(String value) {
         return value != null && !value.isBlank();
+    }
+
+    /**
+     * Верхняя граница на весь запрос curl (в секундах, минимум 1) — защита вторым эшелоном
+     * поверх Java-стороннего таймаута в ProcessRunner: если площадка AF подвисает на
+     * TLS-хендшейке или молчит после соединения, curl сам себя оборвёт, не дожидаясь
+     * принудительного destroyForcibly() из Java.
+     */
+    private void appendMaxTime(List<String> args, long timeoutMs) {
+        args.add("--max-time");
+        args.add(String.valueOf(Math.max(1, timeoutMs / 1000)));
     }
 }
