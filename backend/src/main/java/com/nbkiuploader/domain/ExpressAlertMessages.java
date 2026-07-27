@@ -19,6 +19,17 @@ public final class ExpressAlertMessages {
         return "✅ " + documentBaseName + ": файл успешно отправлен";
     }
 
+    public static String uploadAlreadyReceived(String documentBaseName) {
+        return "ℹ️ " + documentBaseName + ": AF сообщил, что файл уже получен ранее (HTTP 409) — "
+                + "повтор не требуется, переходим к ожиданию тикета";
+    }
+
+    public static String duplicateDropIgnored(String documentBaseName) {
+        return "⚠️ " + documentBaseName + ": в share повторно появился файл с именем уже отправленного "
+                + "документа — не пересылаю (журнал уже содержит эти тикеты), файл отложен в share/duplicates/ "
+                + "для разбора, откуда взялся повтор";
+    }
+
     public static String ticketReceived(String documentBaseName, int ticketNumber, TicketAnalysis analysis) {
         if (analysis == null || !analysis.hasError()) {
             return "✅ " + documentBaseName + ": тикет " + ticketNumber + " получен, ошибок нет";
