@@ -152,10 +152,10 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
-# Gradle / Java (backend-java)
-backend-java/build/
-backend-java/.gradle/
-backend-java/out/
+# Gradle / Java (backend)
+backend/build/
+backend/.gradle/
+backend/out/
 *.class
 .idea/
 *.iml

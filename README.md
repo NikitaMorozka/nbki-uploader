@@ -3,19 +3,8 @@
 Веб-приложение для отправки XML в НБКИ (GUTDF) и информации о мошенничестве (AF), получения
 тикетов с нескольких площадок, автоматической обработки share-папки и ведения журнала отправок.
 
-## Статус миграции
-
-Прод-кандидат для перехода с Node.js/Express на **Java (Spring Boot)** по чистой архитектуре.
-Ветка `prod-release-java` — прод-версия на новом Java-бэкенде; `prod-release-node` — прежний
-Node.js-стек, оставлен на случай отката, пока новый стек не проработает в проде достаточно долго.
-
-| Каталог | Роль |
-|---|---|
-| `backend-java/` | **Актуальный бэкенд.** Spring Boot + Gradle, Clean Architecture. Всё новое здесь. |
-| `backend/` | Legacy-реализация на Node.js/Express. Оставлена для сравнения/отката, будет удалена после того, как Java-стек проработает в проде достаточно долго. |
-| `frontend/` | React SPA. Общий для обоих бэкендов — REST-контракт идентичен, менять не нужно. |
-
-Ниже описан актуальный стек (`backend-java` + `frontend`).
+Прод-ветка на **Java (Spring Boot)** бэкенде. Прежний Node.js-стек — в ветке `prod-release-node`,
+оставлен на случай отката, пока новый стек не проработает в проде достаточно долго.
 
 ## Стек
 
@@ -25,13 +14,13 @@ Node.js-стек, оставлен на случай отката, пока но
 | Frontend | React, Vite, MUI, TanStack Query |
 | Криптография | CryptoPro CSP: `cryptcp` (подпись/шифрование/расшифровка), `curl-cprocsp` (двухсторонний ГОСТ-TLS), `zstd` (сжатие для AF) |
 
-## Архитектура backend-java
+## Архитектура backend
 
 Clean Architecture: слои зависят только внутрь (`web` → `application` → `domain` ← `infrastructure`),
 домен не знает про Spring и HTTP.
 
 ```
-backend-java/src/main/java/com/nbkiuploader/
+backend/src/main/java/com/nbkiuploader/
 ├── domain/                 бизнес-правила, чистая Java, без Spring-аннотаций
 │   ├── model/               value-объекты (SubmissionState, TicketState, DocumentSnapshot…)
 │   │   └── af/               то же самое для AF-модуля
@@ -71,7 +60,7 @@ backend-java/src/main/java/com/nbkiuploader/
 
 ```bash
 # Backend (Java)
-cd backend-java && ./gradlew bootRun
+cd backend && ./gradlew bootRun
 
 # Frontend (другой терминал)
 cd frontend && npm install && npm run dev
@@ -92,7 +81,7 @@ cd frontend && npm install && npm run dev
 ## Конфигурация
 
 Все переменные — в `.env.example`. Spring Boot читает их через `application.yml`
-(`backend-java/src/main/resources/application.yml`), Node-версия — через `backend/src/config.js`.
+(`backend/src/main/resources/application.yml`).
 
 | Группа | Переменные | Назначение |
 |---|---|---|
@@ -164,7 +153,7 @@ AF: `AF_DATA_DIR/journal/{год}/{documentBaseName}/` — подписанны�
 ## Разработка
 
 ```bash
-cd backend-java
+cd backend
 ./gradlew build -x test     # сборка
 ./gradlew bootRun           # запуск на :3001 (переопределить: --args='--server.port=XXXX')
 ./gradlew test               # тесты
@@ -184,7 +173,7 @@ Backend слушает `0.0.0.0` по умолчанию (см. `server.address`
 
 ## Деплой
 
-Собранный `backend-java/build/libs/nbki-uploader.jar` — самодостаточный Spring Boot jar
+Собранный `backend/build/libs/nbki-uploader.jar` — самодостаточный Spring Boot jar
 (имя файла стабильно между версиями — см. `bootJar` в `build.gradle`), запускается `java -jar`.
 Контейнеризация сознательно не используется: CryptoPro CSP лицензируется на конкретную
 машину/железо и не переносится в образ без потери смысла «самодостаточного контейнера» —
@@ -208,7 +197,7 @@ nbki-backend.service (systemd) ── java -jar nbki-uploader.jar
 
 ```bash
 # На сервере, после git pull:
-cd backend-java && ./gradlew bootJar
+cd backend && ./gradlew bootJar
 
 # Первый раз — создать env-файл вне репозитория:
 sudo mkdir -p /etc/nbki-uploader
@@ -236,7 +225,7 @@ curl -s http://localhost:3001/health
 
 ```bash
 git pull
-cd backend-java && ./gradlew bootJar
+cd backend && ./gradlew bootJar
 sudo systemctl restart nbki-backend
 ```
 
