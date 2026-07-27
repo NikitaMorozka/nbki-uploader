@@ -31,35 +31,41 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Наблюдение за share-папкой AF — аналог afWatchService.js, но с разделёнными по нагрузке
- * этапами (иначе при пачке в сотни документов отправка упирается в ожидание тикетов):
+ * Наблюдение за share-папкой AF — аналог afWatchService.js, но с тремя независимыми
+ * последовательными циклами вместо конкурентной обработки (см. обсуждение — конкурентная
+ * отправка/опрос пачками была источником труднообъяснимых зависаний):
  *
  * <ol>
- *   <li><b>Отправка</b> ({@link #checkFolder()}/{@link #processFile}) — узкое место (cryptcp),
- *       ограничена {@code AF_WATCH_MAX_CONCURRENT_JOBS}. Как только документ загружен, слот
- *       освобождается немедленно — здесь больше не ждём тикеты.</li>
- *   <li><b>Ожидание тикетов</b> ({@link #pollPendingTicket1s()}/{@link #pollPendingTicket2s()}) —
- *       лёгкая операция (HTTP + быстрая проверка подписи), не блокирует ни один поток надолго:
- *       два периодических прохода проверяют ВСЕ ожидающие документы за раз, каждый — на общем
- *       пуле. Сотни одновременно ожидающих тикетов не создают узкого места.</li>
+ *   <li><b>Отправка</b> ({@link #sendNext()}) — строго один документ за раз, с паузой
+ *       {@code AF_SEND_INTERVAL_MS} (по умолчанию 10 сек) между отправками. Ретраи и свежие
+ *       файлы из share идут через один и тот же слот — сначала проверяется, не пора ли
+ *       повторить ретрай, иначе берётся следующий файл из share.</li>
+ *   <li><b>Опрос тикета 1</b> ({@link #pollTicket1Step()}) — круговой обход всех ожидающих
+ *       документов с шагом {@code AF_TICKET_POLL_STEP_MS} (по умолчанию 3 сек): на каждом шаге
+ *       рассматривается один документ по кругу; реальный запрос к AF делается, только если с
+ *       его последнего опроса прошло не меньше {@code TICKET1_POLL_INTERVAL_MS} (1 мин) — иначе
+ *       документ просто пропускается без сетевого вызова. При достаточном количестве
+ *       документов (round-trip круга ≥ минуты) реальные опросы естественным образом идут не
+ *       чаще раза в минуту на документ; при малом числе документов — минимальный интервал всё
+ *       равно соблюдается за счёт пропуска ещё не "созревших" документов.</li>
+ *   <li><b>Опрос тикета 2</b> ({@link #pollTicket2Step()}) — тот же механизм, но с минимальным
+ *       интервалом {@code TICKET2_POLL_INTERVAL_MS} (5 мин) и отдельным кругом/курсором.</li>
  * </ol>
  *
  * Тикет 2 запрашивается только если тикет 1 получен и не содержит явной ошибки — см. требования
- * НБКИ п.4. Отмена документа теперь — это просто удаление из карты ожидания, без кооперативного
- * флага внутри цикла (цикла с блокировкой сна больше нет).
+ * НБКИ п.4. Отмена документа — удаление из карты ожидания.
  */
 @Component
 public class AfWatchScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(AfWatchScheduler.class);
 
-    // Сколько ждать один тикет, прежде чем считать это таймаутом. Ожидание тикета — это
-    // не ошибка отправки, а нормальный "надо просто подождать" случай, поэтому оно не входит
-    // в ретраи ниже (см. UPLOAD_RETRY_BACKOFF_MS): по истечении таймаута документ просто
+    // Сколько ждать один тикет всего (суммарно, а не между отдельными попытками), прежде чем
+    // считать это таймаутом. Ожидание тикета — это не ошибка отправки, а нормальный "надо просто
+    // подождать" случай, поэтому оно не входит в ретраи ниже: по истечении документ просто
     // помечается ticket{N}_timeout, без повторной отправки.
     private static final long MAX_TICKET_WAIT_MS = 15 * 60 * 1000;
 
@@ -79,19 +85,18 @@ public class AfWatchScheduler {
     private final AppProperties properties;
     private final NbkiRuntimeSettings settings;
     private final ExpressNotifier expressNotifier;
-    private final Executor executor;
 
-    private final AtomicInteger activeJobs = new AtomicInteger(0);
     private final Set<String> currentlySending = ConcurrentHashMap.newKeySet();
-    private final Set<String> checkingNow = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, PendingTicket> pendingTicket1 = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, PendingTicket> pendingTicket2 = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, PendingRetry> pendingRetry = new ConcurrentHashMap<>();
 
+    private final AtomicInteger ticket1Cursor = new AtomicInteger(0);
+    private final AtomicInteger ticket2Cursor = new AtomicInteger(0);
+
     public AfWatchScheduler(SignAndUploadAfDocumentUseCase uploadUseCase, FetchAfTicketUseCase fetchTicketUseCase,
                              AfJournalRepository journalRepository, AfWatchStateStore watchStateStore,
-                             AppProperties properties, NbkiRuntimeSettings settings, ExpressNotifier expressNotifier,
-                             Executor nbkiTaskExecutor) {
+                             AppProperties properties, NbkiRuntimeSettings settings, ExpressNotifier expressNotifier) {
         this.uploadUseCase = uploadUseCase;
         this.fetchTicketUseCase = fetchTicketUseCase;
         this.journalRepository = journalRepository;
@@ -99,16 +104,24 @@ public class AfWatchScheduler {
         this.properties = properties;
         this.expressNotifier = expressNotifier;
         this.settings = settings;
-        this.executor = nbkiTaskExecutor;
     }
 
     /**
-     * {@code pendingCleanupPath} — исходный XML, сохранённый вне журнала (share/jobs или
-     * retry/), который ещё не удалён: удаляем только при логическом завершении документа
-     * (оба тикета, ошибка тикета 1, либо таймаут), а не сразу после отправки.
+     * {@code lastPolledAtMs} — когда документ последний раз реально опрашивался (0 — ещё ни
+     * разу), используется для соблюдения минимального интервала между опросами ОДНОГО документа
+     * в круговом обходе. {@code waitingSinceMs} — когда документ встал в очередь ожидания ЭТОГО
+     * тикета вообще, используется только для общего таймаута ({@link #MAX_TICKET_WAIT_MS}).
+     * {@code pendingCleanupPath} — исходный XML вне журнала (share/jobs или retry/), который
+     * ещё не удалён: удаляем только при логическом завершении документа (оба тикета, ошибка
+     * тикета 1, либо таймаут), а не сразу после отправки.
      */
     private record PendingTicket(String documentBaseName, String year, String originalFilename,
-                                  String uploadedFilename, long waitingSinceMs, String pendingCleanupPath) {
+                                  String uploadedFilename, long waitingSinceMs, long lastPolledAtMs,
+                                  String pendingCleanupPath) {
+        PendingTicket withPolledNow() {
+            return new PendingTicket(documentBaseName, year, originalFilename, uploadedFilename,
+                    waitingSinceMs, System.currentTimeMillis(), pendingCleanupPath);
+        }
     }
 
     /** XML сохранён вне watch-папки (в {@code retry/<year>/<documentBaseName>/}), ждёт повторной отправки. */
@@ -123,6 +136,7 @@ public class AfWatchScheduler {
         PendingTicket t1 = pendingTicket1.remove(documentBaseName);
         PendingTicket t2 = pendingTicket2.remove(documentBaseName);
         if (retry == null && t1 == null && t2 == null) {
+            log.info("AF watch: отмена {} — документ не в очереди (уже завершён или не обрабатывается)", documentBaseName);
             return AfCancelResult.notActive();
         }
         deleteFileAndEmptyParent(retry != null ? retry.xmlPath().toString() : null);
@@ -142,9 +156,9 @@ public class AfWatchScheduler {
         active.addAll(pendingRetry.keySet());
         return new AfWatchStatus(
                 properties.af().watchDir(),
-                activeJobs.get(),
-                settings.afWatchMaxConcurrentJobs(),
-                properties.af().watchIntervalMs(),
+                currentlySending.isEmpty() ? 0 : 1,
+                1, // отправка теперь всегда строго последовательная — один документ за раз
+                properties.af().sendIntervalMs(),
                 watchStateStore.getLastProcessed(),
                 watchStateStore.getErrors(),
                 List.copyOf(active)
@@ -182,6 +196,8 @@ public class AfWatchScheduler {
                             snapshot.documentBaseName(), snapshot.year(), originalFilename, retryPath,
                             status.retryCount(), nextAttemptAtMs));
                     restoredRetry++;
+                    log.info("AF watch: восстановлен ретрай отправки: documentBaseName={}, attempt={}",
+                            snapshot.documentBaseName(), status.retryCount());
                 }
                 continue;
             }
@@ -191,23 +207,24 @@ public class AfWatchScheduler {
                 long waitingSince = parseInstantOrNow(status.uploadedAt());
                 pendingTicket1.put(snapshot.documentBaseName(), new PendingTicket(
                         snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
-                        waitingSince, status.pendingCleanupPath()));
+                        waitingSince, 0, status.pendingCleanupPath()));
                 restored1++;
+                log.info("AF watch: восстановлено ожидание тикета 1: documentBaseName={}, ждёт с {}",
+                        snapshot.documentBaseName(), status.uploadedAt());
             } else if ("waiting_ticket2".equals(status.phase())) {
                 long waitingSince = status.ticket1() != null && status.ticket1().receivedAt() != null
                         ? parseInstantOrNow(status.ticket1().receivedAt())
                         : parseInstantOrNow(status.uploadedAt());
                 pendingTicket2.put(snapshot.documentBaseName(), new PendingTicket(
                         snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
-                        waitingSince, status.pendingCleanupPath()));
+                        waitingSince, 0, status.pendingCleanupPath()));
                 restored2++;
+                log.info("AF watch: восстановлено ожидание тикета 2: documentBaseName={}", snapshot.documentBaseName());
             }
         }
 
-        if (restored1 > 0 || restored2 > 0 || restoredRetry > 0) {
-            log.info("AF watch: восстановлено после старта: ожидают тикет1={}, ожидают тикет2={}, ждут повтора отправки={}",
-                    restored1, restored2, restoredRetry);
-        }
+        log.info("AF watch: восстановлено после старта: ожидают тикет1={}, ожидают тикет2={}, ждут повтора отправки={}",
+                restored1, restored2, restoredRetry);
     }
 
     private long parseInstantOrNow(String iso) {
@@ -219,46 +236,65 @@ public class AfWatchScheduler {
         }
     }
 
-    // ── Этап 1: отправка (узкое место, ограниченная конкурентность) ─────────────────────────
+    // ── Отправка: строго один документ за раз, с паузой между отправками ────────────────────
 
-    @Scheduled(fixedDelayString = "${nbki.af.watch-interval-ms:60000}")
-    public void checkFolder() {
+    /**
+     * Один тик — максимум одна отправка (свежий файл из share или созревший ретрай). Пауза
+     * между вызовами — {@code AF_SEND_INTERVAL_MS}, задаётся через fixedDelay: следующий вызов
+     * начинается не раньше, чем через этот интервал ПОСЛЕ завершения предыдущего — то есть
+     * отправки физически не могут идти параллельно.
+     */
+    @Scheduled(fixedDelayString = "${nbki.af.send-interval-ms:10000}")
+    public void sendNext() {
         try {
-            if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) {
+            PendingRetry dueRetry = nextDueRetry();
+            if (dueRetry != null) {
+                log.info("AF send: тик — беру ретрай documentBaseName={}, попытка={}", dueRetry.documentBaseName(), dueRetry.attempt());
+                currentlySending.add(dueRetry.documentBaseName());
+                try {
+                    attemptUpload(dueRetry.documentBaseName(), dueRetry.year(), dueRetry.originalFilename(),
+                            dueRetry.xmlPath(), dueRetry.attempt());
+                } finally {
+                    currentlySending.remove(dueRetry.documentBaseName());
+                }
                 return;
             }
 
-            List<Path> xmlFiles = readXmlFiles();
-            for (Path xmlFile : xmlFiles) {
-                if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) {
-                    break;
-                }
-                activeJobs.incrementAndGet();
-                executor.execute(() -> {
-                    try {
-                        processFile(xmlFile);
-                    } finally {
-                        activeJobs.decrementAndGet();
-                    }
-                });
+            Path xmlFile = nextShareFile();
+            if (xmlFile == null) {
+                log.debug("AF send: тик — очередь пуста, отправлять нечего");
+                return;
             }
+            log.info("AF send: тик — беру новый файл из share: {}", xmlFile.getFileName());
+            processFile(xmlFile);
         } catch (Exception e) {
-            log.error("AF watch: ошибка проверки папки", e);
+            log.error("AF send: ошибка тика отправки", e);
         }
     }
 
-    private List<Path> readXmlFiles() {
+    private PendingRetry nextDueRetry() {
+        long now = System.currentTimeMillis();
+        for (PendingRetry r : List.copyOf(pendingRetry.values())) {
+            if (r.nextAttemptAtMs() <= now && pendingRetry.remove(r.documentBaseName(), r)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private Path nextShareFile() {
         Path watchDir = Path.of(properties.af().watchDir());
         if (!Files.exists(watchDir)) {
-            return List.of();
+            return null;
         }
         try (var stream = Files.list(watchDir)) {
             return stream
                     .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().toLowerCase().endsWith(".xml"))
-                    .sorted(Comparator.comparingLong(this::lastModifiedMillis))
-                    .toList();
+                    .min(Comparator.comparingLong(this::lastModifiedMillis))
+                    .orElse(null);
         } catch (IOException e) {
-            return List.of();
+            log.warn("AF send: не удалось прочитать share-папку: {}", watchDir, e);
+            return null;
         }
     }
 
@@ -282,8 +318,9 @@ public class AfWatchScheduler {
         try {
             Files.createDirectories(jobDir);
             Files.move(xmlFile, tempXmlPath);
+            log.info("AF send: файл перемещён в рабочую папку: documentBaseName={}, jobDir={}", documentBaseName, jobDir);
         } catch (IOException err) {
-            log.error("AF watch: не удалось переместить XML из буфера: xmlPath={}", xmlFile, err);
+            log.error("AF send: не удалось переместить XML из буфера: xmlPath={}", xmlFile, err);
             watchStateStore.recordError(filename, err.getMessage());
             return;
         }
@@ -294,6 +331,7 @@ public class AfWatchScheduler {
             journalRepository.writeStatus(documentBaseName, year,
                     new AfStatusPatch("watch", "queued", filename, null, null, null, null, null, null, null, null));
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phase("processing"));
+            log.info("AF send: начало обработки (сжатие/подпись/отправка): documentBaseName={}", documentBaseName);
             deferredCleanup = attemptUpload(documentBaseName, year, filename, tempXmlPath, 0);
         } finally {
             currentlySending.remove(documentBaseName);
@@ -313,9 +351,12 @@ public class AfWatchScheduler {
      */
     private boolean attemptUpload(String documentBaseName, String year, String filename, Path xmlPath, int previousAttempts) {
         try {
+            log.info("AF send: вызов SignAndUploadAfDocumentUseCase: documentBaseName={}, попытка={}",
+                    documentBaseName, previousAttempts + 1);
             SignAndUploadAfDocumentUseCase.Outcome result = uploadUseCase.upload(xmlPath, filename);
             if (!result.success()) {
                 String message = result.body() != null ? result.body() : result.statusText();
+                log.warn("AF send: отправка не удалась: documentBaseName={}, причина={}", documentBaseName, message);
                 scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, message);
                 return false;
             }
@@ -323,30 +364,29 @@ public class AfWatchScheduler {
             String uploadedFilename = result.outputFilename() != null
                     ? result.outputFilename()
                     : AfFilenameBuilder.buildAfUploadFilename(AfFilenameBuilder.getAfDocumentBaseName(filename));
+            log.info("AF send: отправка успешна: documentBaseName={}, outputFilename={}", documentBaseName, uploadedFilename);
 
             // Исходный XML сохраняется в журнал сразу (как у НБКИ, где zip хранит и исходник, и
             // подписанную версию) — но из share/retry не удаляется, пока документ не завершится
             // логически (см. finishDocument): это на случай сбоя записи в журнал/рестарта.
             try {
                 journalRepository.saveOriginalXml(documentBaseName, filename, Files.readAllBytes(xmlPath));
+                log.info("AF send: исходный XML сохранён в журнал: documentBaseName={}", documentBaseName);
             } catch (IOException e) {
-                log.warn("AF watch: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
+                log.warn("AF send: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
             }
 
             journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
                     null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null,
                     null, null, xmlPath.toString()));
 
-            // Отправка завершена — передаём документ в общий пул ожидания тикетов и сразу
-            // освобождаем слот отправки, не дожидаясь ответа от НБКИ/AF.
+            long now = System.currentTimeMillis();
             pendingTicket1.put(documentBaseName, new PendingTicket(
-                    documentBaseName, year, filename, uploadedFilename, System.currentTimeMillis(), xmlPath.toString()));
-
-            log.info("AF watch: файл отправлен, ожидание тикетов передано в общий пул: filename={}, outputFilename={}",
-                    filename, uploadedFilename);
+                    documentBaseName, year, filename, uploadedFilename, now, 0, xmlPath.toString()));
+            log.info("AF send: документ поставлен в очередь ожидания тикета 1: documentBaseName={}", documentBaseName);
             return true;
         } catch (Exception err) {
-            log.error("AF watch: ошибка обработки XML: filename={}", filename, err);
+            log.error("AF send: ошибка обработки XML: documentBaseName={}", documentBaseName, err);
             scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, err.getMessage());
             return false;
         }
@@ -369,7 +409,7 @@ public class AfWatchScheduler {
                 Files.move(currentXmlPath, retryXmlPath, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            log.error("AF watch: не удалось сохранить XML для повторной отправки: documentBaseName={}", documentBaseName, e);
+            log.error("AF send: не удалось сохранить XML для повторной отправки: documentBaseName={}", documentBaseName, e);
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phaseError("upload_failed", reason));
             watchStateStore.recordError(originalFilename, reason);
             expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, reason));
@@ -383,7 +423,7 @@ public class AfWatchScheduler {
                     AfStatusPatch.retry("upload_failed_permanent", message, attempt, null));
             watchStateStore.recordError(originalFilename, message);
             expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, message));
-            log.error("AF watch: отправка окончательно не удалась, файл сохранён для ручной пересылки: " +
+            log.error("AF send: отправка окончательно не удалась, файл сохранён для ручной пересылки: " +
                     "documentBaseName={}, path={}", documentBaseName, retryXmlPath);
             return;
         }
@@ -395,32 +435,8 @@ public class AfWatchScheduler {
         watchStateStore.recordError(originalFilename,
                 reason + " (попытка " + attempt + "/" + (UPLOAD_RETRY_BACKOFF_MS.length + 1) + ", повтор через " + (delayMs / 60000) + " мин)");
         pendingRetry.put(documentBaseName, new PendingRetry(documentBaseName, year, originalFilename, retryXmlPath, attempt, nextAttemptAtMs));
-        log.warn("AF watch: отправка не удалась, повтор запланирован: documentBaseName={}, attempt={}, nextAttemptInMs={}",
+        log.warn("AF send: отправка не удалась, повтор запланирован: documentBaseName={}, attempt={}, nextAttemptInMs={}",
                 documentBaseName, attempt, delayMs);
-    }
-
-    @Scheduled(fixedDelayString = "${nbki.af.watch-interval-ms:60000}")
-    public void retryFailedUploads() {
-        try {
-            long now = System.currentTimeMillis();
-            for (PendingRetry r : List.copyOf(pendingRetry.values())) {
-                if (r.nextAttemptAtMs() > now) continue;
-                if (activeJobs.get() >= settings.afWatchMaxConcurrentJobs()) break;
-                if (!pendingRetry.remove(r.documentBaseName(), r)) continue; // отменили/забрали параллельно
-                activeJobs.incrementAndGet();
-                currentlySending.add(r.documentBaseName());
-                executor.execute(() -> {
-                    try {
-                        attemptUpload(r.documentBaseName(), r.year(), r.originalFilename(), r.xmlPath(), r.attempt());
-                    } finally {
-                        currentlySending.remove(r.documentBaseName());
-                        activeJobs.decrementAndGet();
-                    }
-                });
-            }
-        } catch (Exception e) {
-            log.error("AF watch: ошибка планировщика повторной отправки", e);
-        }
     }
 
     private Path retryDocDir(String year, String documentBaseName) {
@@ -466,7 +482,7 @@ public class AfWatchScheduler {
                 }
             });
         } catch (IOException e) {
-            log.warn("AF watch: не удалось удалить job-папку: jobDir={}", jobDir, e);
+            log.warn("AF send: не удалось удалить job-папку: jobDir={}", jobDir, e);
         }
     }
 
@@ -475,42 +491,65 @@ public class AfWatchScheduler {
         return lastDot == -1 ? filename : filename.substring(0, lastDot);
     }
 
-    // ── Этап 2: ожидание тикетов (лёгкая операция, высокая конкурентность) ───────────────────
+    // ── Опрос тикетов: круговой обход с шагом AF_TICKET_POLL_STEP_MS ────────────────────────
 
-    @Scheduled(fixedDelayString = "${nbki.ticket1-poll-interval-ms:60000}")
-    public void pollPendingTicket1s() {
-        sweepPending(pendingTicket1, 1);
+    @Scheduled(fixedDelayString = "${nbki.af.poll-step-ms:3000}")
+    public void pollTicket1Step() {
+        pollStep(pendingTicket1, ticket1Cursor, 1, properties.ticket1PollIntervalMs());
     }
 
-    @Scheduled(fixedDelayString = "${nbki.ticket2-poll-interval-ms:300000}")
-    public void pollPendingTicket2s() {
-        sweepPending(pendingTicket2, 2);
+    @Scheduled(fixedDelayString = "${nbki.af.poll-step-ms:3000}")
+    public void pollTicket2Step() {
+        pollStep(pendingTicket2, ticket2Cursor, 2, properties.ticket2PollIntervalMs());
     }
 
-    /** Запускает проверку каждого ожидающего документа асинхронно — сам проход не блокируется. */
-    private void sweepPending(ConcurrentHashMap<String, PendingTicket> pending, int ticketNumber) {
-        for (PendingTicket p : List.copyOf(pending.values())) {
-            if (!checkingNow.add(p.documentBaseName())) {
-                continue; // предыдущая проверка этого документа ещё не завершилась — пропускаем цикл
+    /**
+     * Один шаг кругового обхода: сдвигает курсор на одну позицию в снимке текущей очереди и
+     * либо реально опрашивает документ (если с последнего опроса прошло не меньше
+     * {@code minGapMs}), либо пропускает его без сетевого вызова. Круг сам по себе не ждёт
+     * ничего дополнительно — весь минимальный интервал между опросами одного документа
+     * обеспечивается только этой проверкой, независимо от того, сколько документов в очереди.
+     */
+    private void pollStep(ConcurrentHashMap<String, PendingTicket> pending, AtomicInteger cursor,
+                           int ticketNumber, long minGapMs) {
+        try {
+            List<PendingTicket> snapshot = List.copyOf(pending.values());
+            if (snapshot.isEmpty()) {
+                log.debug("AF poll{}: очередь пуста, шаг пропущен", ticketNumber);
+                return;
             }
-            executor.execute(() -> {
-                try {
-                    checkOneTicket(p, ticketNumber, pending);
-                } finally {
-                    checkingNow.remove(p.documentBaseName());
-                }
-            });
+
+            int index = Math.floorMod(cursor.getAndIncrement(), snapshot.size());
+            PendingTicket candidate = snapshot.get(index);
+
+            long now = System.currentTimeMillis();
+            long sinceLastPoll = candidate.lastPolledAtMs() == 0 ? Long.MAX_VALUE : now - candidate.lastPolledAtMs();
+            if (sinceLastPoll < minGapMs) {
+                log.debug("AF poll{}: {} — с последнего опроса прошло {} мс (< {} мс), пропуск",
+                        ticketNumber, candidate.documentBaseName(), sinceLastPoll, minGapMs);
+                return;
+            }
+
+            log.info("AF poll{}: опрашиваю documentBaseName={} (позиция {}/{} в очереди)",
+                    ticketNumber, candidate.documentBaseName(), index + 1, snapshot.size());
+            checkOneTicket(candidate, ticketNumber, pending);
+        } catch (Exception e) {
+            log.error("AF poll{}: ошибка шага кругового опроса", ticketNumber, e);
         }
     }
 
     private void checkOneTicket(PendingTicket p, int ticketNumber, ConcurrentHashMap<String, PendingTicket> pendingMap) {
-        // Могли отменить между снимком карты в sweepPending() и запуском этой задачи.
-        if (!pendingMap.containsKey(p.documentBaseName())) {
+        // Могли отменить/уже обработать между снимком очереди в pollStep() и этим вызовом.
+        if (!pendingMap.replace(p.documentBaseName(), p, p.withPolledNow())) {
+            log.info("AF poll{}: {} уже не в очереди (отменён/обработан параллельно) — пропуск",
+                    ticketNumber, p.documentBaseName());
             return;
         }
 
         AfTicketFetchOutcome result = fetchTicketUseCase.fetch(
                 p.uploadedFilename(), ticketNumber, p.documentBaseName(), FetchAfTicketUseCase.Persist.DOCUMENT_ONLY);
+        log.info("AF poll{}: ответ на запрос тикета: documentBaseName={}, status={}, notReady={}",
+                ticketNumber, p.documentBaseName(), result.status(), result.notReady());
 
         if (result.status() == 200 && !result.notReady()) {
             handleTicketReady(p, ticketNumber, result, pendingMap);
@@ -528,15 +567,18 @@ public class AfWatchScheduler {
             journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
             expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
-            log.warn("AF watch: {} : uploadedFilename={}, documentBaseName={}", message, p.uploadedFilename(), p.documentBaseName());
+            log.warn("AF poll{}: {} : uploadedFilename={}, documentBaseName={}", ticketNumber, message, p.uploadedFilename(), p.documentBaseName());
+        } else {
+            log.info("AF poll{}: тикет ещё не готов: documentBaseName={}, ждёт уже {} мс из {} мс максимум",
+                    ticketNumber, p.documentBaseName(), elapsed, MAX_TICKET_WAIT_MS);
         }
-        // иначе оставляем в карте — проверим на следующем цикле
+        // иначе оставляем в карте (уже с обновлённым lastPolledAtMs) — проверим на следующем круге
     }
 
     private void handleTicketReady(PendingTicket p, int ticketNumber, AfTicketFetchOutcome result,
                                     ConcurrentHashMap<String, PendingTicket> pendingMap) {
-        log.info("AF watch: тикет получен: uploadedFilename={}, ticketNumber={}, filename={}",
-                p.uploadedFilename(), ticketNumber, result.downloadFilename());
+        log.info("AF poll{}: тикет получен: uploadedFilename={}, documentBaseName={}, filename={}",
+                ticketNumber, p.uploadedFilename(), p.documentBaseName(), result.downloadFilename());
 
         // Блок <Errors> одинаково устроен в обоих тикетах — раньше ошибка тикета 2 здесь не
         // проверялась вовсе и документ всегда уходил в "ticket2_ok"/"done", маскируя реальную
@@ -551,6 +593,8 @@ public class AfWatchScheduler {
         String errorPhase = ticketNumber == 1 ? "ticket1_error" : "ticket2_error";
         String okPhase = ticketNumber == 1 ? "ticket1_ok" : "ticket2_ok";
         String phase = hasError ? errorPhase : okPhase;
+        log.info("AF poll{}: результат: documentBaseName={}, phase={}, hasError={}",
+                ticketNumber, p.documentBaseName(), phase, hasError);
         journalRepository.writeStatus(p.documentBaseName(), p.year(), ticketNumber == 1
                 ? new AfStatusPatch(null, phase, null, null, null, null, ticketEntry, null, null, null, null)
                 : new AfStatusPatch(null, phase, null, null, null, null, null, ticketEntry, null, null, null));
@@ -568,7 +612,7 @@ public class AfWatchScheduler {
         // ticketNumber == 1
         if (hasError) {
             // Тикет 2 не запрашивается, если тикет 1 содержит явную ошибку — требования НБКИ п.4.
-            log.info("AF watch: тикет 1 содержит ошибку, тикет 2 не запрашивается: documentBaseName={}, errorCode={}",
+            log.info("AF poll1: тикет 1 содержит ошибку, тикет 2 не запрашивается: documentBaseName={}, errorCode={}",
                     p.documentBaseName(), result.errorInfo().errorCode());
             journalRepository.writeStatus(p.documentBaseName(), p.year(), new AfStatusPatch(
                     null, "ticket1_error", null, null, null, null, null,
@@ -577,9 +621,11 @@ public class AfWatchScheduler {
             return;
         }
 
+        long now = System.currentTimeMillis();
         pendingTicket2.put(p.documentBaseName(), new PendingTicket(
-                p.documentBaseName(), p.year(), p.originalFilename(), p.uploadedFilename(), System.currentTimeMillis(),
+                p.documentBaseName(), p.year(), p.originalFilename(), p.uploadedFilename(), now, 0,
                 p.pendingCleanupPath()));
+        log.info("AF poll1: документ поставлен в очередь ожидания тикета 2: documentBaseName={}", p.documentBaseName());
     }
 
     private void finishDocument(PendingTicket p) {
