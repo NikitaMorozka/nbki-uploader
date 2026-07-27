@@ -20,6 +20,28 @@ public final class TicketFilenameBuilder {
     public record TicketFilenames(String primary, String fallback, String extension) {
     }
 
+    /**
+     * Имя документа из имени загруженного файла — например 0001BB000001_20260101_181215.zip.enc
+     * → 0001BB000001_20260101_181215. Раньше вызывающий код брал documentBaseName из
+     * SubmissionStateRepository (отдельно отслеживаемое, единое на весь процесс состояние
+     * "текущей" отправки) — если оно почему-либо не совпадало с реально запрашиваемым файлом
+     * (например, между отправкой и опросом успели отправить что-то ещё), тикет реально
+     * приходил и попадал в submissionState (UI показывал "успех"/"сохранён"), но не в папку
+     * журнала конкретного документа (её поиск по номеру показывал "тикет отсутствует") — два
+     * разных представления одного и того же тикета расходились. Возвращаясь к самому имени
+     * файла, а не к отдельно живущему состоянию, результат детерминирован и не может разойтись.
+     */
+    public static String getNbkiDocumentBaseName(String uploadedFilename) {
+        int lastDot = uploadedFilename.lastIndexOf('.');
+        if (lastDot == -1) {
+            throw new IllegalArgumentException("Некорректное имя файла: " + uploadedFilename);
+        }
+        String nameWithoutExt = uploadedFilename.substring(0, lastDot);
+        return nameWithoutExt.endsWith(".zip")
+                ? nameWithoutExt.substring(0, nameWithoutExt.length() - 4)
+                : nameWithoutExt;
+    }
+
     public static TicketFilenames buildTicketFilenames(String filename, int ticketNumber) {
         int lastDot = filename.lastIndexOf('.');
         if (lastDot == -1) {
