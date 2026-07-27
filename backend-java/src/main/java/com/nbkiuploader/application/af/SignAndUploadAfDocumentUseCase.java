@@ -44,7 +44,7 @@ public class SignAndUploadAfDocumentUseCase {
         this.expressNotifier = expressNotifier;
     }
 
-    public record Outcome(boolean success, String statusText, String body, String outputFilename,
+    public record Outcome(boolean success, int status, String statusText, String body, String outputFilename,
                            String documentBaseName, String originalName) {
     }
 
@@ -85,12 +85,12 @@ public class SignAndUploadAfDocumentUseCase {
                     : ExpressAlertMessages.uploadFailed(documentBaseName,
                             uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
 
-            return new Outcome(uploadResult.success(), uploadResult.statusText(), uploadResult.body(),
+            return new Outcome(uploadResult.success(), uploadResult.status(), uploadResult.statusText(), uploadResult.body(),
                     outputFilename, documentBaseName, originalName);
         } catch (Exception transformErr) {
             log.error("AF: ошибка подготовки файла", transformErr);
             expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
-            return new Outcome(false, "Transform Error", transformErr.getMessage(), null, documentBaseName, originalName);
+            return new Outcome(false, 0, "Transform Error", transformErr.getMessage(), null, documentBaseName, originalName);
         } finally {
             deleteQuietly(sigPath);
         }

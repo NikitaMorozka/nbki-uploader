@@ -5,7 +5,6 @@ import com.nbkiuploader.domain.model.UploadResult;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.infrastructure.config.AppProperties;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
-import com.nbkiuploader.infrastructure.crypto.CryptoProcessException;
 import com.nbkiuploader.infrastructure.crypto.ProcessRunner;
 import org.springframework.stereotype.Component;
 
@@ -65,8 +64,11 @@ public class CurlCprocspAfTransport implements AfTransport {
             String body = matched ? matcher.replaceFirst("").trim() : result.stdout();
 
             if (httpCode != 200) {
-                throw new CryptoProcessException("Ошибка отправки AF: HTTP " + httpCode
-                        + (body.isEmpty() ? "" : ". " + body.substring(0, Math.min(200, body.length()))));
+                // Раньше это бросало исключение и терялся реальный HTTP-код — вызывающий код не
+                // мог отличить "409 файл уже получен" (ретраить бессмысленно, имя детерминировано)
+                // от временной сетевой ошибки (ретраить нужно).
+                return new UploadResult(httpCode, "HTTP " + httpCode,
+                        body.isEmpty() ? null : body.substring(0, Math.min(500, body.length())), false);
             }
 
             return new UploadResult(200, "OK", body, true);

@@ -311,6 +311,19 @@ public class AfWatchScheduler {
         String filename = xmlFile.getFileName().toString();
         String documentBaseName = stripExtension(filename);
         String year = String.valueOf(Year.now().getValue());
+
+        // Файл с этим именем уже когда-то был успешно отправлен (журнал хранит uploadedFilename)
+        // — раз имя AF детерминировано от documentBaseName, повторная отправка гарантированно
+        // получит 409 "файл уже получен". Хуже того: writeStatus() для "queued"/"processing" не
+        // трогает ticket1/ticket2 в патче (они null), а merge-логика оставляет старые значения —
+        // значит уже полученные тикеты молча "выживают" под новым, проваливающимся статусом
+        // отправки, и в UI документ выглядит одновременно и завершённым, и упавшим. Поэтому
+        // дубликат не пересылаем вообще, а откладываем в сторону для разбора.
+        if (isAlreadyDelivered(documentBaseName, year)) {
+            handleDuplicateDrop(documentBaseName, year, xmlFile);
+            return;
+        }
+
         Path jobDir = Path.of(properties.af().watchDir()).resolve("jobs")
                 .resolve(System.currentTimeMillis() + "-" + documentBaseName);
         Path tempXmlPath = jobDir.resolve(filename);
@@ -354,6 +367,19 @@ public class AfWatchScheduler {
             log.info("AF send: вызов SignAndUploadAfDocumentUseCase: documentBaseName={}, попытка={}",
                     documentBaseName, previousAttempts + 1);
             SignAndUploadAfDocumentUseCase.Outcome result = uploadUseCase.upload(xmlPath, filename);
+
+            if (result.status() == 409) {
+                // Имя выходного файла детерминировано от documentBaseName — если AF уже получал
+                // файл с таким именем, каждая следующая попытка будет получать тот же 409 снова
+                // и снова, пока не исчерпаются все ретраи, хотя документ на самом деле уже
+                // доставлен (например, после ручного возврата в share уже отправленного
+                // документа). Ретраить бессмысленно — сразу переходим к ожиданию тикета.
+                log.warn("AF send: AF уже получал этот файл раньше (HTTP 409) — не ретраим, "
+                        + "переходим к ожиданию тикета: documentBaseName={}", documentBaseName);
+                expressNotifier.notify(ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
+                return onUploadAccepted(documentBaseName, year, filename, xmlPath, result.outputFilename());
+            }
+
             if (!result.success()) {
                 String message = result.body() != null ? result.body() : result.statusText();
                 log.warn("AF send: отправка не удалась: documentBaseName={}, причина={}", documentBaseName, message);
@@ -361,35 +387,40 @@ public class AfWatchScheduler {
                 return false;
             }
 
-            String uploadedFilename = result.outputFilename() != null
-                    ? result.outputFilename()
-                    : AfFilenameBuilder.buildAfUploadFilename(AfFilenameBuilder.getAfDocumentBaseName(filename));
-            log.info("AF send: отправка успешна: documentBaseName={}, outputFilename={}", documentBaseName, uploadedFilename);
-
-            // Исходный XML сохраняется в журнал сразу (как у НБКИ, где zip хранит и исходник, и
-            // подписанную версию) — но из share/retry не удаляется, пока документ не завершится
-            // логически (см. finishDocument): это на случай сбоя записи в журнал/рестарта.
-            try {
-                journalRepository.saveOriginalXml(documentBaseName, filename, Files.readAllBytes(xmlPath));
-                log.info("AF send: исходный XML сохранён в журнал: documentBaseName={}", documentBaseName);
-            } catch (IOException e) {
-                log.warn("AF send: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
-            }
-
-            journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
-                    null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null,
-                    null, null, xmlPath.toString()));
-
-            long now = System.currentTimeMillis();
-            pendingTicket1.put(documentBaseName, new PendingTicket(
-                    documentBaseName, year, filename, uploadedFilename, now, 0, xmlPath.toString()));
-            log.info("AF send: документ поставлен в очередь ожидания тикета 1: documentBaseName={}", documentBaseName);
-            return true;
+            log.info("AF send: отправка успешна: documentBaseName={}, outputFilename={}", documentBaseName, result.outputFilename());
+            return onUploadAccepted(documentBaseName, year, filename, xmlPath, result.outputFilename());
         } catch (Exception err) {
             log.error("AF send: ошибка обработки XML: documentBaseName={}", documentBaseName, err);
             scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, err.getMessage());
             return false;
         }
+    }
+
+    /** Общий хвост для успешной отправки и для "уже получено ранее" (HTTP 409) — в обоих случаях файл на AF уже есть. */
+    private boolean onUploadAccepted(String documentBaseName, String year, String filename, Path xmlPath, String outputFilename) {
+        String uploadedFilename = outputFilename != null
+                ? outputFilename
+                : AfFilenameBuilder.buildAfUploadFilename(AfFilenameBuilder.getAfDocumentBaseName(filename));
+
+        // Исходный XML сохраняется в журнал сразу (как у НБКИ, где zip хранит и исходник, и
+        // подписанную версию) — но из share/retry не удаляется, пока документ не завершится
+        // логически (см. finishDocument): это на случай сбоя записи в журнал/рестарта.
+        try {
+            journalRepository.saveOriginalXml(documentBaseName, filename, Files.readAllBytes(xmlPath));
+            log.info("AF send: исходный XML сохранён в журнал: documentBaseName={}", documentBaseName);
+        } catch (IOException e) {
+            log.warn("AF send: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
+        }
+
+        journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
+                null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null,
+                null, null, xmlPath.toString()));
+
+        long now = System.currentTimeMillis();
+        pendingTicket1.put(documentBaseName, new PendingTicket(
+                documentBaseName, year, filename, uploadedFilename, now, 0, xmlPath.toString()));
+        log.info("AF send: документ поставлен в очередь ожидания тикета 1: documentBaseName={}", documentBaseName);
+        return true;
     }
 
     /**
@@ -489,6 +520,32 @@ public class AfWatchScheduler {
     private String stripExtension(String filename) {
         int lastDot = filename.lastIndexOf('.');
         return lastDot == -1 ? filename : filename.substring(0, lastDot);
+    }
+
+    private boolean isAlreadyDelivered(String documentBaseName, String year) {
+        AfDocumentSnapshot snapshot = journalRepository.getSnapshot(documentBaseName, year);
+        return snapshot.status() != null && snapshot.status().uploadedFilename() != null;
+    }
+
+    /**
+     * Дубликат (то же имя, что у уже отправленного документа) не пересылаем и не трогаем его
+     * журнал — просто убираем исходник из share в отдельную папку для ручного разбора: почему
+     * источник повторно сформировал файл с тем же именем.
+     */
+    private void handleDuplicateDrop(String documentBaseName, String year, Path xmlFile) {
+        Path duplicatesDir = Path.of(properties.af().watchDir()).resolve("duplicates").resolve(year);
+        try {
+            Files.createDirectories(duplicatesDir);
+            Path target = duplicatesDir.resolve(System.currentTimeMillis() + "-" + xmlFile.getFileName());
+            Files.move(xmlFile, target, StandardCopyOption.REPLACE_EXISTING);
+            log.warn("AF send: {} уже был отправлен ранее (в журнале уже есть uploadedFilename) — новый файл "
+                            + "из share НЕ пересылается (повтор гарантированно получит HTTP 409, а старые данные "
+                            + "тикетов в журнале молча затёрлись бы новым неудачным статусом); перемещён в {}",
+                    documentBaseName, target);
+            expressNotifier.notify(ExpressAlertMessages.duplicateDropIgnored(documentBaseName));
+        } catch (IOException e) {
+            log.error("AF send: не удалось отложить дубликат {} из share", documentBaseName, e);
+        }
     }
 
     private static int ceilDiv(int a, int b) {
