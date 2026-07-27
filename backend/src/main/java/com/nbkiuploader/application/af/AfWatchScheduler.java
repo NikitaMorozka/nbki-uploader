@@ -491,6 +491,10 @@ public class AfWatchScheduler {
         return lastDot == -1 ? filename : filename.substring(0, lastDot);
     }
 
+    private static int ceilDiv(int a, int b) {
+        return (a + b - 1) / b;
+    }
+
     // ── Опрос тикетов: круговой обход с шагом AF_TICKET_POLL_STEP_MS ────────────────────────
 
     @Scheduled(fixedDelayString = "${nbki.af.poll-step-ms:3000}")
@@ -504,11 +508,14 @@ public class AfWatchScheduler {
     }
 
     /**
-     * Один шаг кругового обхода: сдвигает курсор на одну позицию в снимке текущей очереди и
-     * либо реально опрашивает документ (если с последнего опроса прошло не меньше
-     * {@code minGapMs}), либо пропускает его без сетевого вызова. Круг сам по себе не ждёт
-     * ничего дополнительно — весь минимальный интервал между опросами одного документа
-     * обеспечивается только этой проверкой, независимо от того, сколько документов в очереди.
+     * Один шаг кругового обхода. При небольшой очереди — один документ за тик, ровно как
+     * задумано (полный круг сам укладывается в {@code minGapMs}). Но если документов больше,
+     * чем {@code minGapMs / AF_TICKET_POLL_STEP_MS} (например, 200 документов на тикет 1 при
+     * лимите в минуту — это больше 20), один документ за тик растянул бы круг на десятки минут:
+     * документ получал бы 1-2 реальные проверки вместо ~15 за 15-минутный таймаут, и "тикет не
+     * пришёл" на деле означало бы "не успели опросить", а не реальный таймаут на стороне AF.
+     * Поэтому за тик последовательно (не параллельно) проверяется столько документов, сколько
+     * нужно, чтобы круг по-прежнему укладывался в {@code minGapMs} независимо от размера очереди.
      */
     private void pollStep(ConcurrentHashMap<String, PendingTicket> pending, AtomicInteger cursor,
                            int ticketNumber, long minGapMs) {
@@ -519,20 +526,31 @@ public class AfWatchScheduler {
                 return;
             }
 
-            int index = Math.floorMod(cursor.getAndIncrement(), snapshot.size());
-            PendingTicket candidate = snapshot.get(index);
-
-            long now = System.currentTimeMillis();
-            long sinceLastPoll = candidate.lastPolledAtMs() == 0 ? Long.MAX_VALUE : now - candidate.lastPolledAtMs();
-            if (sinceLastPoll < minGapMs) {
-                log.debug("AF poll{}: {} — с последнего опроса прошло {} мс (< {} мс), пропуск",
-                        ticketNumber, candidate.documentBaseName(), sinceLastPoll, minGapMs);
-                return;
+            long pollStepMs = Math.max(1, properties.af().pollStepMs());
+            int stepsPerRound = (int) Math.max(1, minGapMs / pollStepMs);
+            int candidatesThisTick = Math.max(1, ceilDiv(snapshot.size(), stepsPerRound));
+            if (candidatesThisTick > 1) {
+                log.info("AF poll{}: очередь из {} документов не укладывается в один круг за {} мс "
+                                + "по одному в тик — проверяю {} документов за этот тик",
+                        ticketNumber, snapshot.size(), minGapMs, candidatesThisTick);
             }
 
-            log.info("AF poll{}: опрашиваю documentBaseName={} (позиция {}/{} в очереди)",
-                    ticketNumber, candidate.documentBaseName(), index + 1, snapshot.size());
-            checkOneTicket(candidate, ticketNumber, pending);
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < candidatesThisTick; i++) {
+                int index = Math.floorMod(cursor.getAndIncrement(), snapshot.size());
+                PendingTicket candidate = snapshot.get(index);
+
+                long sinceLastPoll = candidate.lastPolledAtMs() == 0 ? Long.MAX_VALUE : now - candidate.lastPolledAtMs();
+                if (sinceLastPoll < minGapMs) {
+                    log.debug("AF poll{}: {} — с последнего опроса прошло {} мс (< {} мс), пропуск",
+                            ticketNumber, candidate.documentBaseName(), sinceLastPoll, minGapMs);
+                    continue;
+                }
+
+                log.info("AF poll{}: опрашиваю documentBaseName={} (позиция {}/{} в очереди)",
+                        ticketNumber, candidate.documentBaseName(), index + 1, snapshot.size());
+                checkOneTicket(candidate, ticketNumber, pending);
+            }
         } catch (Exception e) {
             log.error("AF poll{}: ошибка шага кругового опроса", ticketNumber, e);
         }
