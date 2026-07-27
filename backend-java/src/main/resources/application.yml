@@ -5,6 +5,13 @@ server:
 logging:
   level:
     root: ${LOG_LEVEL:info}
+  file:
+    name: ${LOG_FILE:/var/log/nbki-backend/app.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 14
+      total-size-cap: 500MB
 
 nbki:
   port: ${PORT:3001}
