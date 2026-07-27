@@ -278,8 +278,8 @@ export async function cancelAfWatchJob(documentBaseName, password) {
   return data;
 }
 
-export async function markAfDocumentDone(documentBaseName, password) {
-  const { data } = await api.post('/af/watch/mark-done', { documentBaseName, password });
+export async function setAfDocumentStatus(documentBaseName, phase, password) {
+  const { data } = await api.post('/af/watch/set-status', { documentBaseName, phase, password });
   return data;
 }
 

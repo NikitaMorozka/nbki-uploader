@@ -148,16 +148,28 @@ public class AfWatchScheduler {
         return AfCancelResult.ok();
     }
 
+    /** Статусы, которые оператор может выставить вручную через {@link #setStatus}. */
+    public static final Set<String> MANUAL_PHASES = Set.of(
+            "queued", "processing", "upload_failed", "upload_failed_permanent",
+            "waiting_ticket1", "ticket1_timeout", "ticket1_ok", "ticket1_error",
+            "waiting_ticket2", "ticket2_timeout", "ticket2_ok", "ticket2_error",
+            "done", "error", "cancelled");
+
     /**
-     * Ручное принудительное завершение — для случаев, когда оператор другим путём убедился,
-     * что AF документ на самом деле принял (например, дубликат/409, свежий возврат в share и
-     * т.п.), а автоматика по какой-то причине этого не отражает. Работает для любого документа
-     * из журнала, а не только для тех, что сейчас реально отслеживаются в памяти.
+     * Ручная смена статуса — для случаев, когда оператор другим путём убедился в реальном
+     * состоянии AF документа (например, дубликат/409, свежий возврат в share, реальная ошибка
+     * во втором тикете и т.п.), а автоматика по какой-то причине этого не отражает. Работает для
+     * любого документа из журнала, а не только для тех, что сейчас реально отслеживаются в
+     * памяти. Любая ручная установка статуса снимает документ с активного опроса/повтора —
+     * дальше автоматика его не трогает.
      */
-    public AfCancelResult markDone(String documentBaseName) {
+    public AfCancelResult setStatus(String documentBaseName, String phase) {
+        if (!MANUAL_PHASES.contains(phase)) {
+            throw new IllegalArgumentException("Неизвестный статус: " + phase);
+        }
         String year = String.valueOf(Year.now().getValue());
         if (!journalRepository.getSnapshot(documentBaseName, year).exists()) {
-            log.info("AF watch: ручное завершение {} — документ не найден в журнале", documentBaseName);
+            log.info("AF watch: ручная смена статуса {} — документ не найден в журнале", documentBaseName);
             return AfCancelResult.notActive();
         }
 
@@ -168,8 +180,8 @@ public class AfWatchScheduler {
         deleteFileAndEmptyParent(t1 != null ? t1.pendingCleanupPath() : null);
         deleteFileAndEmptyParent(t2 != null ? t2.pendingCleanupPath() : null);
 
-        journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.cleared("done", null));
-        log.info("AF watch: статус документа вручную помечен как завершённый: documentBaseName={}", documentBaseName);
+        journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.cleared(phase, null));
+        log.info("AF watch: статус документа вручную изменён: documentBaseName={}, phase={}", documentBaseName, phase);
         return AfCancelResult.ok();
     }
 

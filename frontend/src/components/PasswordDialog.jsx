@@ -14,7 +14,7 @@ import {
 import LockIcon from '@mui/icons-material/Lock';
 
 /** Диалог подтверждения паролем — гейт на защищённые паролем действия (настройки НБКИ, отмена AF). */
-export default function PasswordDialog({ open, actionLabel, pending, error, onConfirm, onClose }) {
+export default function PasswordDialog({ open, actionLabel, pending, error, onConfirm, onClose, children }) {
   const [password, setPassword] = useState('');
 
   useEffect(() => {
@@ -38,6 +38,7 @@ export default function PasswordDialog({ open, actionLabel, pending, error, onCo
         <DialogContentText sx={{ mb: 2 }}>
           Введите пароль, чтобы {actionLabel}.
         </DialogContentText>
+        {children}
         <TextField
           autoFocus
           fullWidth
