@@ -522,12 +522,13 @@ public class AfWatchScheduler {
             pendingMap.remove(p.documentBaseName());
             String phase = ticketNumber == 1 ? "ticket1_timeout" : "ticket2_timeout";
             String message = "Тикет " + ticketNumber + " не стал доступен за " + (MAX_TICKET_WAIT_MS / 60000) + " мин";
-            journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.cleared(phase, message));
+            // Таймаут — не логическое завершение, а неопределённость (не знаем, принял ли AF
+            // документ) — статус отражает это как "timeout", но исходник из share/retry не
+            // удаляем: он остаётся доступен для ручного разбирательства.
+            journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
             expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
             log.warn("AF watch: {} : uploadedFilename={}, documentBaseName={}", message, p.uploadedFilename(), p.documentBaseName());
-            // Таймаут — тоже логическое завершение: исходник уже в журнале, из share/retry больше не нужен.
-            deleteFileAndEmptyParent(p.pendingCleanupPath());
         }
         // иначе оставляем в карте — проверим на следующем цикле
     }
