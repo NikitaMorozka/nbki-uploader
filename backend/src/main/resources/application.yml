@@ -5,6 +5,13 @@ server:
 logging:
   level:
     root: ${LOG_LEVEL:info}
+  file:
+    name: ${LOG_FILE:/var/log/nbki-backend/app.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 14
+      total-size-cap: 500MB
 
 nbki:
   port: ${PORT:3001}
@@ -53,6 +60,8 @@ nbki:
     watch-interval-ms: ${AF_WATCH_INTERVAL_MS:60000}
     watch-max-concurrent-jobs: ${AF_WATCH_MAX_CONCURRENT_JOBS:3}
     watch-stable-delay-ms: ${AF_WATCH_STABLE_DELAY_MS:5000}
+    send-interval-ms: ${AF_SEND_INTERVAL_MS:10000}
+    poll-step-ms: ${AF_TICKET_POLL_STEP_MS:3000}
 
   express:
     alerts-enabled: ${EXPRESS_ALERTS_ENABLED:false}
