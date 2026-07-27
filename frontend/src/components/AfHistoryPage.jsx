@@ -33,6 +33,7 @@ import FolderOffIcon from '@mui/icons-material/FolderOff';
 import CancelIcon from '@mui/icons-material/Cancel';
 import UploadSection from './UploadSection';
 import TicketsSection from './TicketsSection';
+import PasswordDialog from './PasswordDialog';
 import ErrorAlert from './ErrorAlert';
 import {
   uploadFileAf,
@@ -629,6 +630,9 @@ export default function AfHistoryPage() {
   const [downloadingKey, setDownloadingKey] = useState(null);
   const [cancellingKey, setCancellingKey] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [cancelDialogDoc, setCancelDialogDoc] = useState(null);
+  const [cancelDialogPending, setCancelDialogPending] = useState(false);
+  const [cancelDialogError, setCancelDialogError] = useState(null);
 
   const [query, setQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
@@ -692,22 +696,32 @@ export default function AfHistoryPage() {
     }
   };
 
-  const handleCancel = async (doc) => {
+  const handleCancel = (doc) => {
+    setCancelDialogError(null);
+    setCancelDialogDoc(doc);
+  };
+
+  const handleConfirmCancel = async (password) => {
+    const doc = cancelDialogDoc;
+    if (!doc) return;
     const key = `${doc.year}-${doc.documentBaseName}`;
-    setCancellingKey(key);
-    setError(null);
+    setCancelDialogPending(true);
+    setCancelDialogError(null);
     try {
-      const data = await cancelAfWatchJob(doc.documentBaseName);
+      const data = await cancelAfWatchJob(doc.documentBaseName, password);
       if (!data.success) {
-        setError({ message: data.message || 'Не удалось отменить обработку' });
+        setCancelDialogError(data.message || 'Не удалось отменить обработку');
         return;
       }
+      setCancelDialogDoc(null);
+      setCancellingKey(key);
       // Отмена подхватывается фоновым циклом ожидания в течение ~1 сек — дадим ему время обновить статус
       await new Promise((resolve) => setTimeout(resolve, 1200));
       await refreshDocumentState(doc);
     } catch (err) {
-      setError(parseApiError(err));
+      setCancelDialogError(parseApiError(err).message);
     } finally {
+      setCancelDialogPending(false);
       setCancellingKey(null);
     }
   };
@@ -982,6 +996,15 @@ export default function AfHistoryPage() {
           {error.message}
         </Alert>
       )}
+
+      <PasswordDialog
+        open={cancelDialogDoc !== null}
+        actionLabel={`отменить обработку документа «${cancelDialogDoc?.documentBaseName ?? ''}»`}
+        pending={cancelDialogPending}
+        error={cancelDialogError}
+        onConfirm={handleConfirmCancel}
+        onClose={() => setCancelDialogDoc(null)}
+      />
     </Stack>
   );
 }

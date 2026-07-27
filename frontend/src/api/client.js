@@ -273,8 +273,8 @@ export async function downloadAfJournal(documentBaseName, year) {
   return data;
 }
 
-export async function cancelAfWatchJob(documentBaseName) {
-  const { data } = await api.post('/af/watch/cancel', { documentBaseName });
+export async function cancelAfWatchJob(documentBaseName, password) {
+  const { data } = await api.post('/af/watch/cancel', { documentBaseName, password });
   return data;
 }
 
