@@ -16,17 +16,23 @@ public record AfStatusPatch(
         AfTicketStatusEntry ticket1,
         AfTicketStatusEntry ticket2,
         Integer retryCount,
-        String nextRetryAt
+        String nextRetryAt,
+        String pendingCleanupPath
 ) {
     public static AfStatusPatch phase(String phase) {
-        return new AfStatusPatch(null, phase, null, null, null, null, null, null, null, null);
+        return new AfStatusPatch(null, phase, null, null, null, null, null, null, null, null, null);
     }
 
     public static AfStatusPatch phaseError(String phase, String error) {
-        return new AfStatusPatch(null, phase, null, error, null, null, null, null, null, null);
+        return new AfStatusPatch(null, phase, null, error, null, null, null, null, null, null, null);
     }
 
     public static AfStatusPatch retry(String phase, String error, int retryCount, String nextRetryAt) {
-        return new AfStatusPatch(null, phase, null, error, null, null, null, null, retryCount, nextRetryAt);
+        return new AfStatusPatch(null, phase, null, error, null, null, null, null, retryCount, nextRetryAt, null);
+    }
+
+    /** Обнуляет pendingCleanupPath — документ логически завершён, файл вне журнала уже удалён. */
+    public static AfStatusPatch cleared(String phase, String error) {
+        return new AfStatusPatch(null, phase, null, error, null, null, null, null, null, null, "");
     }
 }

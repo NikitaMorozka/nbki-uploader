@@ -102,8 +102,13 @@ public class AfWatchScheduler {
         this.executor = nbkiTaskExecutor;
     }
 
+    /**
+     * {@code pendingCleanupPath} — исходный XML, сохранённый вне журнала (share/jobs или
+     * retry/), который ещё не удалён: удаляем только при логическом завершении документа
+     * (оба тикета, ошибка тикета 1, либо таймаут), а не сразу после отправки.
+     */
     private record PendingTicket(String documentBaseName, String year, String originalFilename,
-                                  String uploadedFilename, long waitingSinceMs) {
+                                  String uploadedFilename, long waitingSinceMs, String pendingCleanupPath) {
     }
 
     /** XML сохранён вне watch-папки (в {@code retry/<year>/<documentBaseName>/}), ждёт повторной отправки. */
@@ -115,17 +120,16 @@ public class AfWatchScheduler {
 
     public AfCancelResult cancelDocument(String documentBaseName) {
         PendingRetry retry = pendingRetry.remove(documentBaseName);
-        boolean removed = pendingTicket1.remove(documentBaseName) != null
-                | pendingTicket2.remove(documentBaseName) != null
-                | retry != null;
-        if (!removed) {
+        PendingTicket t1 = pendingTicket1.remove(documentBaseName);
+        PendingTicket t2 = pendingTicket2.remove(documentBaseName);
+        if (retry == null && t1 == null && t2 == null) {
             return AfCancelResult.notActive();
         }
-        if (retry != null) {
-            deleteQuietly(retry.xmlPath());
-        }
+        deleteFileAndEmptyParent(retry != null ? retry.xmlPath().toString() : null);
+        deleteFileAndEmptyParent(t1 != null ? t1.pendingCleanupPath() : null);
+        deleteFileAndEmptyParent(t2 != null ? t2.pendingCleanupPath() : null);
         journalRepository.writeStatus(documentBaseName, String.valueOf(Year.now().getValue()),
-                AfStatusPatch.phaseError("cancelled", "Отменено пользователем"));
+                AfStatusPatch.cleared("cancelled", "Отменено пользователем"));
         log.info("AF watch: отменена обработка (снято с ожидания тикета): documentBaseName={}", documentBaseName);
         return AfCancelResult.ok();
     }
@@ -186,14 +190,16 @@ public class AfWatchScheduler {
             if ("waiting_ticket1".equals(status.phase())) {
                 long waitingSince = parseInstantOrNow(status.uploadedAt());
                 pendingTicket1.put(snapshot.documentBaseName(), new PendingTicket(
-                        snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(), waitingSince));
+                        snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
+                        waitingSince, status.pendingCleanupPath()));
                 restored1++;
             } else if ("waiting_ticket2".equals(status.phase())) {
                 long waitingSince = status.ticket1() != null && status.ticket1().receivedAt() != null
                         ? parseInstantOrNow(status.ticket1().receivedAt())
                         : parseInstantOrNow(status.uploadedAt());
                 pendingTicket2.put(snapshot.documentBaseName(), new PendingTicket(
-                        snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(), waitingSince));
+                        snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
+                        waitingSince, status.pendingCleanupPath()));
                 restored2++;
             }
         }
@@ -283,14 +289,17 @@ public class AfWatchScheduler {
         }
 
         currentlySending.add(documentBaseName);
+        boolean deferredCleanup = false;
         try {
             journalRepository.writeStatus(documentBaseName, year,
-                    new AfStatusPatch("watch", "queued", filename, null, null, null, null, null, null, null));
+                    new AfStatusPatch("watch", "queued", filename, null, null, null, null, null, null, null, null));
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phase("processing"));
-            attemptUpload(documentBaseName, year, filename, tempXmlPath, 0);
+            deferredCleanup = attemptUpload(documentBaseName, year, filename, tempXmlPath, 0);
         } finally {
             currentlySending.remove(documentBaseName);
-            cleanupJobDir(jobDir);
+            if (!deferredCleanup) {
+                cleanupJobDir(jobDir);
+            }
         }
     }
 
@@ -298,39 +307,48 @@ public class AfWatchScheduler {
      * Сжатие → подпись → отправка одного документа. При неудаче (HTTP-ошибка или исключение)
      * XML сохраняется в {@code retry/} и планируется повтор с нарастающим интервалом — см.
      * {@link #scheduleRetry}. {@code previousAttempts} — 0 при первой попытке из watch-папки.
+     *
+     * @return true, если документ успешно отправлен и {@code xmlPath} нужно сохранить до
+     *         логического завершения (не подчищать сразу — см. {@link #finishDocument}).
      */
-    private void attemptUpload(String documentBaseName, String year, String filename, Path xmlPath, int previousAttempts) {
+    private boolean attemptUpload(String documentBaseName, String year, String filename, Path xmlPath, int previousAttempts) {
         try {
             SignAndUploadAfDocumentUseCase.Outcome result = uploadUseCase.upload(xmlPath, filename);
             if (!result.success()) {
                 String message = result.body() != null ? result.body() : result.statusText();
                 scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, message);
-                return;
+                return false;
             }
 
             String uploadedFilename = result.outputFilename() != null
                     ? result.outputFilename()
                     : AfFilenameBuilder.buildAfUploadFilename(AfFilenameBuilder.getAfDocumentBaseName(filename));
 
+            // Исходный XML сохраняется в журнал сразу (как у НБКИ, где zip хранит и исходник, и
+            // подписанную версию) — но из share/retry не удаляется, пока документ не завершится
+            // логически (см. finishDocument): это на случай сбоя записи в журнал/рестарта.
+            try {
+                journalRepository.saveOriginalXml(documentBaseName, filename, Files.readAllBytes(xmlPath));
+            } catch (IOException e) {
+                log.warn("AF watch: не удалось сохранить исходный XML в журнал: documentBaseName={}", documentBaseName, e);
+            }
+
             journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
-                    null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null, null, null));
+                    null, "waiting_ticket1", null, null, Instant.now().toString(), uploadedFilename, null, null,
+                    null, null, xmlPath.toString()));
 
             // Отправка завершена — передаём документ в общий пул ожидания тикетов и сразу
             // освобождаем слот отправки, не дожидаясь ответа от НБКИ/AF.
             pendingTicket1.put(documentBaseName, new PendingTicket(
-                    documentBaseName, year, filename, uploadedFilename, System.currentTimeMillis()));
+                    documentBaseName, year, filename, uploadedFilename, System.currentTimeMillis(), xmlPath.toString()));
 
             log.info("AF watch: файл отправлен, ожидание тикетов передано в общий пул: filename={}, outputFilename={}",
                     filename, uploadedFilename);
-
-            if (previousAttempts > 0) {
-                // Успех после ретрая — исходник из retry/ больше не нужен (jobDir из первой
-                // попытки удаляется отдельно, в finally у processFile).
-                deleteQuietly(xmlPath);
-            }
+            return true;
         } catch (Exception err) {
             log.error("AF watch: ошибка обработки XML: filename={}", filename, err);
             scheduleRetry(documentBaseName, year, filename, xmlPath, previousAttempts, err.getMessage());
+            return false;
         }
     }
 
@@ -417,6 +435,26 @@ public class AfWatchScheduler {
         }
     }
 
+    /**
+     * Удаляет отложенный до логического завершения исходник ({@code pendingCleanupPath} — путь
+     * либо в {@code share/jobs/}, либо в {@code retry/}) и, если после этого родительская
+     * (job/retry) папка опустела, убирает и её.
+     */
+    private void deleteFileAndEmptyParent(String pendingCleanupPath) {
+        if (pendingCleanupPath == null || pendingCleanupPath.isBlank()) return;
+        Path path = Path.of(pendingCleanupPath);
+        deleteQuietly(path);
+        Path parent = path.getParent();
+        if (parent == null) return;
+        try (var siblings = Files.list(parent)) {
+            if (siblings.findAny().isEmpty()) {
+                Files.delete(parent);
+            }
+        } catch (IOException ignored) {
+            // не критично — папка останется пустой, почистится в следующий раз
+        }
+    }
+
     private void cleanupJobDir(Path jobDir) {
         if (jobDir == null || !Files.exists(jobDir)) return;
         try (var walk = Files.walk(jobDir)) {
@@ -484,10 +522,12 @@ public class AfWatchScheduler {
             pendingMap.remove(p.documentBaseName());
             String phase = ticketNumber == 1 ? "ticket1_timeout" : "ticket2_timeout";
             String message = "Тикет " + ticketNumber + " не стал доступен за " + (MAX_TICKET_WAIT_MS / 60000) + " мин";
-            journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
+            journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.cleared(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
             expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
             log.warn("AF watch: {} : uploadedFilename={}, documentBaseName={}", message, p.uploadedFilename(), p.documentBaseName());
+            // Таймаут — тоже логическое завершение: исходник уже в журнале, из share/retry больше не нужен.
+            deleteFileAndEmptyParent(p.pendingCleanupPath());
         }
         // иначе оставляем в карте — проверим на следующем цикле
     }
@@ -511,15 +551,15 @@ public class AfWatchScheduler {
         String okPhase = ticketNumber == 1 ? "ticket1_ok" : "ticket2_ok";
         String phase = hasError ? errorPhase : okPhase;
         journalRepository.writeStatus(p.documentBaseName(), p.year(), ticketNumber == 1
-                ? new AfStatusPatch(null, phase, null, null, null, null, ticketEntry, null, null, null)
-                : new AfStatusPatch(null, phase, null, null, null, null, null, ticketEntry, null, null));
+                ? new AfStatusPatch(null, phase, null, null, null, null, ticketEntry, null, null, null, null)
+                : new AfStatusPatch(null, phase, null, null, null, null, null, ticketEntry, null, null, null));
 
         pendingMap.remove(p.documentBaseName());
 
         if (ticketNumber == 2) {
             // Финальная фаза документа должна отражать ошибку тикета 2, а не всегда "done".
             journalRepository.writeStatus(p.documentBaseName(), p.year(),
-                    AfStatusPatch.phase(hasError ? "ticket2_error" : "done"));
+                    AfStatusPatch.cleared(hasError ? "ticket2_error" : "done", null));
             finishDocument(p);
             return;
         }
@@ -531,16 +571,18 @@ public class AfWatchScheduler {
                     p.documentBaseName(), result.errorInfo().errorCode());
             journalRepository.writeStatus(p.documentBaseName(), p.year(), new AfStatusPatch(
                     null, "ticket1_error", null, null, null, null, null,
-                    new AfTicketStatusEntry(null, null, null, null, null, true, "ticket1_error"), null, null));
+                    new AfTicketStatusEntry(null, null, null, null, null, true, "ticket1_error"), null, null, ""));
             finishDocument(p);
             return;
         }
 
         pendingTicket2.put(p.documentBaseName(), new PendingTicket(
-                p.documentBaseName(), p.year(), p.originalFilename(), p.uploadedFilename(), System.currentTimeMillis()));
+                p.documentBaseName(), p.year(), p.originalFilename(), p.uploadedFilename(), System.currentTimeMillis(),
+                p.pendingCleanupPath()));
     }
 
     private void finishDocument(PendingTicket p) {
+        deleteFileAndEmptyParent(p.pendingCleanupPath());
         watchStateStore.recordProcessed(new AfWatchStatus.AfLastProcessed(
                 p.originalFilename(), p.documentBaseName(), Instant.now().toString(), p.uploadedFilename()));
         log.info("AF watch: обработка документа завершена: documentBaseName={}", p.documentBaseName());

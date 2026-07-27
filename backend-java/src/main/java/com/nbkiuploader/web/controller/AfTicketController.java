@@ -119,8 +119,8 @@ public class AfTicketController {
                     ? (hasError ? "ticket1_error" : "ticket1_ok")
                     : (hasError ? "ticket2_error" : "ticket2_ok");
             journalRepository.writeStatus(result.documentBaseName(), String.valueOf(Year.now().getValue()), ticketNumber == 1
-                    ? new AfStatusPatch("manual", phase, null, null, null, null, ticketEntry, null, null, null)
-                    : new AfStatusPatch("manual", phase, null, null, null, null, null, ticketEntry, null, null));
+                    ? new AfStatusPatch("manual", phase, null, null, null, null, ticketEntry, null, null, null, null)
+                    : new AfStatusPatch("manual", phase, null, null, null, null, null, ticketEntry, null, null, null));
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
