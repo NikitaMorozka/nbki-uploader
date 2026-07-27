@@ -2,6 +2,7 @@ package com.nbkiuploader.web.controller;
 
 import com.nbkiuploader.application.nbki.FetchNbkiTicketUseCase;
 import com.nbkiuploader.application.nbki.dto.TicketFetchOutcome;
+import com.nbkiuploader.domain.TicketFilenameBuilder;
 import com.nbkiuploader.domain.model.PollCheckResult;
 import com.nbkiuploader.domain.model.SubmissionState;
 import com.nbkiuploader.domain.model.TicketState;
@@ -77,8 +78,11 @@ public class NbkiTicketController {
 
         submissionStateRepository.recordPoll(ticketNumber);
 
-        SubmissionState state = submissionStateRepository.getState();
-        String documentBaseName = state != null ? state.documentBaseName() : null;
+        // Имя документа берём из самого запрашиваемого файла, а не из отдельно живущего
+        // submissionState — иначе при рассинхроне (например, между отправкой и опросом успели
+        // отправить что-то ещё) тикет реально приходит и попадает в submissionState (UI
+        // показывает "успех"), но не в папку журнала конкретного документа.
+        String documentBaseName = TicketFilenameBuilder.getNbkiDocumentBaseName(lastFile.get());
         TicketFetchOutcome result = fetchTicketUseCase.fetch(lastFile.get(), ticketNumber, documentBaseName);
 
         Map<String, Object> payload = new LinkedHashMap<>();

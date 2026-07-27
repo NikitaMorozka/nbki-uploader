@@ -148,6 +148,31 @@ public class AfWatchScheduler {
         return AfCancelResult.ok();
     }
 
+    /**
+     * Ручное принудительное завершение — для случаев, когда оператор другим путём убедился,
+     * что AF документ на самом деле принял (например, дубликат/409, свежий возврат в share и
+     * т.п.), а автоматика по какой-то причине этого не отражает. Работает для любого документа
+     * из журнала, а не только для тех, что сейчас реально отслеживаются в памяти.
+     */
+    public AfCancelResult markDone(String documentBaseName) {
+        String year = String.valueOf(Year.now().getValue());
+        if (!journalRepository.getSnapshot(documentBaseName, year).exists()) {
+            log.info("AF watch: ручное завершение {} — документ не найден в журнале", documentBaseName);
+            return AfCancelResult.notActive();
+        }
+
+        PendingRetry retry = pendingRetry.remove(documentBaseName);
+        PendingTicket t1 = pendingTicket1.remove(documentBaseName);
+        PendingTicket t2 = pendingTicket2.remove(documentBaseName);
+        deleteFileAndEmptyParent(retry != null ? retry.xmlPath().toString() : null);
+        deleteFileAndEmptyParent(t1 != null ? t1.pendingCleanupPath() : null);
+        deleteFileAndEmptyParent(t2 != null ? t2.pendingCleanupPath() : null);
+
+        journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.cleared("done", null));
+        log.info("AF watch: статус документа вручную помечен как завершённый: documentBaseName={}", documentBaseName);
+        return AfCancelResult.ok();
+    }
+
     public AfWatchStatus getStatus() {
         Set<String> active = new java.util.LinkedHashSet<>();
         active.addAll(currentlySending);

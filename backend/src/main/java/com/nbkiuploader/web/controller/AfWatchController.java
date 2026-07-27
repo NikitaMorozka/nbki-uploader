@@ -54,4 +54,26 @@ public class AfWatchController {
                 "success", true,
                 "message", "Отмена запрошена — обработка остановится в течение нескольких секунд"));
     }
+
+    /** Ручное принудительное завершение документа — тоже необратимо, тоже под паролем настроек НБКИ. */
+    @PostMapping("/api/af/watch/mark-done")
+    public ResponseEntity<Map<String, Object>> markDone(@RequestBody(required = false) Map<String, Object> requestBody) {
+        String documentBaseName = requestBody == null
+                ? "" : String.valueOf(requestBody.getOrDefault("documentBaseName", "")).trim();
+        if (documentBaseName.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите documentBaseName"));
+        }
+
+        String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
+        if (!settings.verifyPassword(password)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
+        }
+
+        AfCancelResult result = watchScheduler.markDone(documentBaseName);
+        if (!result.success()) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "message", "Документ не найден в журнале"));
+        }
+
+        return ResponseEntity.ok(Map.of("success", true, "message", "Документ помечен как завершённый"));
+    }
 }
