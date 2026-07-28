@@ -8,9 +8,10 @@ import {
   TextField,
   Stack,
   Alert,
-  Paper,
   Chip,
   CircularProgress,
+  Collapse,
+  IconButton,
   List,
   ListItemButton,
   ListItemText,
@@ -20,59 +21,11 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOffIcon from '@mui/icons-material/FolderOff';
 import DownloadIcon from '@mui/icons-material/Download';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import TicketXmlBlock from './TicketXmlBlock';
 import { searchJournal, refreshJournalTickets, downloadJournalFolder, parseApiError } from '../api/client';
 import { downloadBase64File } from '../utils/download';
-
-function TicketXmlBlock({ ticketNumber, ticket }) {
-  if (!ticket?.exists) {
-    return (
-      <Alert severity="warning" sx={{ mt: 1 }}>
-        Тикет {ticketNumber} в журнале отсутствует
-      </Alert>
-    );
-  }
-
-  return (
-    <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'white', mt: 1 }}>
-      <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 1 }}>
-        <Chip label={`Тикет ${ticketNumber}`} size="small" color="primary" />
-        {ticketNumber === 1 && ticket.acceptanceStatusOK && (
-          <Chip label="acceptanceStatusOK" size="small" color="success" variant="outlined" />
-        )}
-        {ticket.errorCode && (
-          <Chip label={`Ошибка: код ${ticket.errorCode}`} size="small" color="error" />
-        )}
-      </Stack>
-      {ticket.errorMessage && (
-        <Alert severity="error" sx={{ mb: 1 }}>
-          {ticket.errorMessage}
-        </Alert>
-      )}
-      {ticket.ticketXml ? (
-        <Box
-          component="pre"
-          sx={{
-            m: 0,
-            p: 1.5,
-            maxHeight: 280,
-            overflow: 'auto',
-            fontSize: '0.75rem',
-            bgcolor: 'grey.100',
-            borderRadius: 1,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-          }}
-        >
-          {ticket.ticketXml}
-        </Box>
-      ) : (
-        <Typography variant="body2" color="text.secondary">
-          XML в архиве не найден
-        </Typography>
-      )}
-    </Paper>
-  );
-}
 
 export default function JournalSearchSection({ onDocumentActivated }) {
   const [query, setQuery] = useState('');
@@ -83,6 +36,7 @@ export default function JournalSearchSection({ onDocumentActivated }) {
   const [results, setResults] = useState([]);
   const [selected, setSelected] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [expanded, setExpanded] = useState(true);
 
   const handleSearch = async () => {
     const q = query.trim();
@@ -97,6 +51,7 @@ export default function JournalSearchSection({ onDocumentActivated }) {
       setResults(data.documents || []);
       if (data.documents?.length === 1) {
         setSelected(data.documents[0]);
+        setExpanded(true);
       }
       setHasSearched(true);
     } catch (err) {
@@ -156,9 +111,20 @@ export default function JournalSearchSection({ onDocumentActivated }) {
   return (
     <Card>
       <CardContent>
-        <Typography variant="h6" gutterBottom>
-          Поиск по журналу
-        </Typography>
+        <Stack direction="row" alignItems="center" justifyContent="space-between">
+          <Typography variant="h6" gutterBottom>
+            Поиск по журналу
+          </Typography>
+          {selected && (
+            <IconButton
+              size="small"
+              onClick={() => setExpanded((v) => !v)}
+              title={expanded ? 'Свернуть' : 'Развернуть'}
+            >
+              {expanded ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            </IconButton>
+          )}
+        </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Введите номер или имя XML (например{' '}
           <code>9N01BB000001_20260515_155504</code>). Покажет тикеты из папки журнала и позволит
@@ -226,52 +192,53 @@ export default function JournalSearchSection({ onDocumentActivated }) {
         )}
 
         {selected && (
-          <Box sx={{ mt: 1 }}>
-            <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="flex-start" sx={{ mb: 1 }}>
-              <Chip
-                icon={selected.exists ? <FolderIcon /> : <FolderOffIcon />}
-                label={
-                  selected.exists
-                    ? `Папка: journal/${selected.year}/${selected.documentBaseName}`
-                    : 'Папка не найдена'
-                }
-                color={selected.exists ? 'success' : 'default'}
-                variant="outlined"
-              />
-              {/* Removed uploaded file chip as it's not needed */}
-              {selected.exists && (
-                <>
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    size="small"
-                    startIcon={
-                      downloading ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />
-                    }
-                    onClick={() => handleDownloadFolder(selected)}
-                    disabled={downloading}
-                  >
-                    Скачать папку (ZIP)
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="secondary"
-                    size="small"
-                    startIcon={
-                      refreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />
-                    }
-                    onClick={() => handleRefresh(selected)}
-                    disabled={refreshing}
-                  >
-                    Обновить тикеты с НБКИ
-                  </Button>
-                </>
-              )}
-            </Stack>
+          <Collapse in={expanded}>
+            <Box sx={{ mt: 1 }}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="flex-start" sx={{ mb: 1 }}>
+                <Chip
+                  icon={selected.exists ? <FolderIcon /> : <FolderOffIcon />}
+                  label={
+                    selected.exists
+                      ? `Папка: journal/${selected.year}/${selected.documentBaseName}`
+                      : 'Папка не найдена'
+                  }
+                  color={selected.exists ? 'success' : 'default'}
+                  variant="outlined"
+                />
+                {selected.exists && (
+                  <>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      size="small"
+                      startIcon={
+                        downloading ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />
+                      }
+                      onClick={() => handleDownloadFolder(selected)}
+                      disabled={downloading}
+                    >
+                      Скачать папку (ZIP)
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      color="secondary"
+                      size="small"
+                      startIcon={
+                        refreshing ? <CircularProgress size={16} color="inherit" /> : <RefreshIcon />
+                      }
+                      onClick={() => handleRefresh(selected)}
+                      disabled={refreshing}
+                    >
+                      Обновить тикеты с НБКИ
+                    </Button>
+                  </>
+                )}
+              </Stack>
 
-            <TicketXmlBlock ticketNumber={1} ticket={selected.ticket1} />
-            <TicketXmlBlock ticketNumber={2} ticket={selected.ticket2} />
-          </Box>
+              <TicketXmlBlock ticketNumber={1} ticket={selected.ticket1} />
+              <TicketXmlBlock ticketNumber={2} ticket={selected.ticket2} />
+            </Box>
+          </Collapse>
         )}
       </CardContent>
     </Card>

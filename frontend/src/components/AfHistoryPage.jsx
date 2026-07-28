@@ -18,12 +18,6 @@ import {
   Paper,
   Select,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   TextField,
   Typography,
 } from '@mui/material';
@@ -867,110 +861,111 @@ export default function AfHistoryPage() {
               Нет отправленных файлов за выбранный период.
             </Typography>
           ) : (
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Документ</TableCell>
-                    <TableCell>Источник</TableCell>
-                    <TableCell>Отправлен</TableCell>
-                    <TableCell>Статус</TableCell>
-                    <TableCell align="right">Действие</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {history.map((doc) => {
-                    const key = `${doc.year}-${doc.documentBaseName}`;
-                    return (
-                      <TableRow
-                        key={key}
-                        hover
-                        selected={selectedKey === key}
-                        onClick={() => setSelected(doc)}
-                        sx={{
-                          cursor: 'pointer',
-                          ...(isErrorStatus(doc.status) && {
-                            bgcolor: (t) => alpha(t.palette.error.main, 0.08),
-                            '&:hover': { bgcolor: (t) => alpha(t.palette.error.main, 0.14) },
-                          }),
-                        }}
-                      >
-                        <TableCell>{doc.documentBaseName}</TableCell>
-                        <TableCell>
+            <Stack spacing={1}>
+              {history.map((doc) => {
+                const key = `${doc.year}-${doc.documentBaseName}`;
+                const isSelected = selectedKey === key;
+                return (
+                  <Box
+                    key={key}
+                    onClick={() => setSelected(doc)}
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1,
+                      border: '1px solid',
+                      borderColor: isSelected ? 'primary.main' : 'divider',
+                      cursor: 'pointer',
+                      bgcolor: isSelected
+                        ? 'action.selected'
+                        : isErrorStatus(doc.status)
+                        ? (t) => alpha(t.palette.error.main, 0.08)
+                        : 'transparent',
+                      '&:hover': {
+                        bgcolor: isErrorStatus(doc.status)
+                          ? (t) => alpha(t.palette.error.main, 0.14)
+                          : 'action.hover',
+                      },
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                          {doc.documentBaseName}
+                        </Typography>
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mt: 0.5 }}>
                           <SourceChip source={doc.status?.source} />
-                        </TableCell>
-                        <TableCell>{doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}</TableCell>
-                        <TableCell>
-                          <StatusChip status={doc.status} />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Stack direction="row" spacing={1} justifyContent="flex-end">
-                            {isCancellable(doc) && (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="error"
-                                startIcon={
-                                  cancellingKey === key ? (
-                                    <CircularProgress size={16} color="inherit" />
-                                  ) : (
-                                    <CancelIcon />
-                                  )
-                                }
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleCancel(doc);
-                                }}
-                                disabled={cancellingKey === key}
-                              >
-                                Отменить
-                              </Button>
-                            )}
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="success"
-                              startIcon={
-                                changingStatusKey === key ? (
-                                  <CircularProgress size={16} color="inherit" />
-                                ) : (
-                                  <CheckCircleIcon />
-                                )
-                              }
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleChangeStatus(doc);
-                              }}
-                              disabled={changingStatusKey === key}
-                            >
-                              Статус
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={
-                                downloadingKey === key ? (
-                                  <CircularProgress size={16} color="inherit" />
-                                ) : (
-                                  <DownloadIcon />
-                                )
-                              }
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleDownload(doc);
-                              }}
-                              disabled={downloadingKey === key}
-                            >
-                              ZIP
-                            </Button>
-                          </Stack>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
+                          <Typography variant="caption" color="text.secondary">
+                            {doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}
+                          </Typography>
+                        </Stack>
+                      </Box>
+                      <StatusChip status={doc.status} />
+                    </Stack>
+
+                    <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mt: 1 }}>
+                      {isCancellable(doc) && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          startIcon={
+                            cancellingKey === key ? (
+                              <CircularProgress size={16} color="inherit" />
+                            ) : (
+                              <CancelIcon />
+                            )
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleCancel(doc);
+                          }}
+                          disabled={cancellingKey === key}
+                        >
+                          Отменить
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="success"
+                        startIcon={
+                          changingStatusKey === key ? (
+                            <CircularProgress size={16} color="inherit" />
+                          ) : (
+                            <CheckCircleIcon />
+                          )
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleChangeStatus(doc);
+                        }}
+                        disabled={changingStatusKey === key}
+                      >
+                        Статус
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={
+                          downloadingKey === key ? (
+                            <CircularProgress size={16} color="inherit" />
+                          ) : (
+                            <DownloadIcon />
+                          )
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleDownload(doc);
+                        }}
+                        disabled={downloadingKey === key}
+                      >
+                        ZIP
+                      </Button>
+                    </Stack>
+                  </Box>
+                );
+              })}
+            </Stack>
           )}
         </CardContent>
       </Card>

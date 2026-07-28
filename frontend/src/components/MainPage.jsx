@@ -1,9 +1,10 @@
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Box, Stack, Snackbar, Alert } from '@mui/material';
+import { Box, Snackbar, Alert } from '@mui/material';
 import UploadSection from './UploadSection';
 import JournalSearchSection from './JournalSearchSection';
 import NbkiHistorySection from './NbkiHistorySection';
+import NbkiDocumentDetails from './NbkiDocumentDetails';
 import TicketsSection from './TicketsSection';
 import ErrorAlert from './ErrorAlert';
 import {
@@ -12,6 +13,7 @@ import {
   fetchTicketFile,
   getLastFile,
   getConfig,
+  searchJournal,
   parseApiError,
 } from '../api/client';
 import { downloadBase64File } from '../utils/download';
@@ -52,6 +54,11 @@ export default function MainPage({ active = true }) {
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
+
+  const [nbkiSelectedKey, setNbkiSelectedKey] = useState(null);
+  const [nbkiSelectedDoc, setNbkiSelectedDoc] = useState(null);
+  const [nbkiDetailsLoading, setNbkiDetailsLoading] = useState(false);
+  const [nbkiDetailsError, setNbkiDetailsError] = useState(null);
 
   const { data: config } = useQuery({
     queryKey: ['config'],
@@ -327,6 +334,26 @@ export default function MainPage({ active = true }) {
     uploadMutation.mutate(selectedFile);
   };
 
+  const handleSelectNbkiHistoryDoc = async (doc) => {
+    const key = `${doc.year}-${doc.documentBaseName}`;
+    setNbkiSelectedKey(key);
+    setNbkiDetailsError(null);
+    setNbkiDetailsLoading(true);
+    try {
+      const data = await searchJournal(doc.documentBaseName);
+      const exact =
+        data.documents?.find((d) => d.documentBaseName === doc.documentBaseName) || data.documents?.[0] || null;
+      // Поиск по журналу не возвращает статус (его знает только история) — переносим его из
+      // строки истории, чтобы в деталях был тот же статус, что и в списке.
+      setNbkiSelectedDoc(exact ? { ...exact, status: doc.status } : null);
+    } catch (err) {
+      setNbkiDetailsError(parseApiError(err));
+      setNbkiSelectedDoc(null);
+    } finally {
+      setNbkiDetailsLoading(false);
+    }
+  };
+
   const handleDownload = async (ticketNumber) => {
     const state = ticketStates[ticketNumber];
     if (state?.fileData) {
@@ -373,46 +400,44 @@ export default function MainPage({ active = true }) {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems="flex-start">
-          <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
-            <UploadSection
-              title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
-              selectedFile={selectedFile}
-              onFileSelect={handleFileSelect}
-              onUpload={handleUpload}
-              isUploading={uploadMutation.isPending}
-              lastUploadedFile={lastUploadedFile}
-              uploadSuccess={uploadSuccess}
-            />
+        <UploadSection
+          title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
+          selectedFile={selectedFile}
+          onFileSelect={handleFileSelect}
+          onUpload={handleUpload}
+          isUploading={uploadMutation.isPending}
+          lastUploadedFile={lastUploadedFile}
+          uploadSuccess={uploadSuccess}
+        />
 
-            <TicketsSection
-              ticketCount={ticketCount}
-              enabled={ticketsEnabled}
-              ticketStates={ticketStates}
-              submission={lastFileData?.submission}
-              ticketUrls={lastFileData?.ticketUrls}
-              pollIntervals={{
-                ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-                ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-              }}
-              onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-              onStopPolling={handleStopPolling}
-              onDownload={handleDownload}
-              ticketBaseUrls={config?.nbkiTicketBaseUrls}
-            />
-          </Stack>
+        <TicketsSection
+          ticketCount={ticketCount}
+          enabled={ticketsEnabled}
+          ticketStates={ticketStates}
+          submission={lastFileData?.submission}
+          ticketUrls={lastFileData?.ticketUrls}
+          pollIntervals={{
+            ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+            ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+          }}
+          onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+          onStopPolling={handleStopPolling}
+          onDownload={handleDownload}
+          ticketBaseUrls={config?.nbkiTicketBaseUrls}
+        />
 
-          <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
-            <JournalSearchSection
-              onDocumentActivated={() => {
-                queryClient.invalidateQueries({ queryKey: ['last-file'] });
-                setTicketStates({});
-              }}
-            />
+        <JournalSearchSection
+          onDocumentActivated={() => {
+            queryClient.invalidateQueries({ queryKey: ['last-file'] });
+            setTicketStates({});
+          }}
+        />
 
-            <NbkiHistorySection />
-          </Stack>
-        </Stack>
+        <NbkiHistorySection selectedKey={nbkiSelectedKey} onSelectDocument={handleSelectNbkiHistoryDoc} />
+
+        {nbkiSelectedKey && (
+          <NbkiDocumentDetails doc={nbkiSelectedDoc} loading={nbkiDetailsLoading} error={nbkiDetailsError} />
+        )}
       </Box>
 
       <Snackbar
