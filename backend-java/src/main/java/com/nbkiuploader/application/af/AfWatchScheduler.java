@@ -413,7 +413,8 @@ public class AfWatchScheduler {
                 // документа). Ретраить бессмысленно — сразу переходим к ожиданию тикета.
                 log.warn("AF send: AF уже получал этот файл раньше (HTTP 409) — не ретраим, "
                         + "переходим к ожиданию тикета: documentBaseName={}", documentBaseName);
-                expressNotifier.notify(ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
+                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, false,
+                        ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
                 return onUploadAccepted(documentBaseName, year, filename, xmlPath, result.outputFilename());
             }
 
@@ -480,7 +481,8 @@ public class AfWatchScheduler {
             log.error("AF send: не удалось сохранить XML для повторной отправки: documentBaseName={}", documentBaseName, e);
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phaseError("upload_failed", reason));
             watchStateStore.recordError(originalFilename, reason);
-            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, reason));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.uploadFailed(documentBaseName, reason));
             return;
         }
 
@@ -490,7 +492,8 @@ public class AfWatchScheduler {
             journalRepository.writeStatus(documentBaseName, year,
                     AfStatusPatch.retry("upload_failed_permanent", message, attempt, null));
             watchStateStore.recordError(originalFilename, message);
-            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, message));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.uploadFailed(documentBaseName, message));
             log.error("AF send: отправка окончательно не удалась, файл сохранён для ручной пересылки: " +
                     "documentBaseName={}, path={}", documentBaseName, retryXmlPath);
             return;
@@ -579,7 +582,8 @@ public class AfWatchScheduler {
                             + "из share НЕ пересылается (повтор гарантированно получит HTTP 409, а старые данные "
                             + "тикетов в журнале молча затёрлись бы новым неудачным статусом); перемещён в {}",
                     documentBaseName, target);
-            expressNotifier.notify(ExpressAlertMessages.duplicateDropIgnored(documentBaseName));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.duplicateDropIgnored(documentBaseName));
         } catch (IOException e) {
             log.error("AF send: не удалось отложить дубликат {} из share", documentBaseName, e);
         }
@@ -678,7 +682,9 @@ public class AfWatchScheduler {
             // удаляем: он остаётся доступен для ручного разбирательства.
             journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
-            expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
+            expressNotifier.notify(
+                    ticketNumber == 1 ? ExpressNotifier.Stage.TICKET1 : ExpressNotifier.Stage.TICKET2, true,
+                    ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
             log.warn("AF poll{}: {} : uploadedFilename={}, documentBaseName={}", ticketNumber, message, p.uploadedFilename(), p.documentBaseName());
         } else {
             log.info("AF poll{}: тикет ещё не готов: documentBaseName={}, ждёт уже {} мс из {} мс максимум",

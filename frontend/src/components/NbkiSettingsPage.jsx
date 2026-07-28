@@ -11,7 +11,11 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  FormControl,
   FormControlLabel,
+  InputLabel,
+  MenuItem,
+  Select,
   Stack,
   Switch,
   TextField,
@@ -31,6 +35,12 @@ import {
   parseApiError,
 } from '../api/client';
 
+const NOTIFY_LEVEL_OPTIONS = [
+  { value: 'ALL', label: 'Все события' },
+  { value: 'ERRORS_ONLY', label: 'Только ошибки' },
+  { value: 'OFF', label: 'Отключено' },
+];
+
 const EMPTY_FORM = {
   signCert: '',
   encryptCert: '',
@@ -48,6 +58,9 @@ const EMPTY_FORM = {
   expressGroupChatId: '',
   expressMentionUserHuid: '',
   expressMentionUserName: '',
+  uploadNotifyLevel: 'ALL',
+  ticket1NotifyLevel: 'ALL',
+  ticket2NotifyLevel: 'ALL',
 };
 
 function settingsToForm(settings) {
@@ -68,6 +81,9 @@ function settingsToForm(settings) {
     expressGroupChatId: settings.expressGroupChatId || '',
     expressMentionUserHuid: settings.expressMentionUserHuid || '',
     expressMentionUserName: settings.expressMentionUserName || '',
+    uploadNotifyLevel: settings.uploadNotifyLevel || 'ALL',
+    ticket1NotifyLevel: settings.ticket1NotifyLevel || 'ALL',
+    ticket2NotifyLevel: settings.ticket2NotifyLevel || 'ALL',
   };
 }
 
@@ -383,6 +399,49 @@ export default function NbkiSettingsPage() {
             }
             label="Включить алерты в Express"
           />
+
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Детализация по этапам — для каждого этапа отдельно: слать все события, только ошибки
+            или ничего не слать. Не связано с секретами Express выше и меняется без пароля-раскрытия.
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Отправка файла</InputLabel>
+              <Select
+                label="Отправка файла"
+                value={form.uploadNotifyLevel}
+                onChange={(event) => handleField('uploadNotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Проверка тикета 1</InputLabel>
+              <Select
+                label="Проверка тикета 1"
+                value={form.ticket1NotifyLevel}
+                onChange={(event) => handleField('ticket1NotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Проверка тикета 2</InputLabel>
+              <Select
+                label="Проверка тикета 2"
+                value={form.ticket2NotifyLevel}
+                onChange={(event) => handleField('ticket2NotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
 
           <Stack spacing={2} sx={{ mb: 1 }}>
             <TextField

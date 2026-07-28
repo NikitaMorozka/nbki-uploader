@@ -3,7 +3,9 @@ package com.nbkiuploader.infrastructure.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nbkiuploader.domain.model.NbkiOverridableSettings;
 import com.nbkiuploader.domain.model.NbkiSettingsPatch;
+import com.nbkiuploader.domain.model.NotificationLevel;
 import com.nbkiuploader.domain.port.CertificateStore;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -53,7 +55,8 @@ public class NbkiRuntimeSettings {
                 properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath(),
                 properties.af().watchMaxConcurrentJobs(),
                 properties.express().alertsEnabled(), properties.express().url(), properties.express().token(),
-                properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName());
+                properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName(),
+                NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL);
     }
 
     private NbkiOverridableSettings loadInitial() {
@@ -88,7 +91,10 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.expressToken(), base.expressToken()),
                 nonBlankOr(saved.expressGroupChatId(), base.expressGroupChatId()),
                 nonBlankOr(saved.expressMentionUserHuid(), base.expressMentionUserHuid()),
-                nonBlankOr(saved.expressMentionUserName(), base.expressMentionUserName())
+                nonBlankOr(saved.expressMentionUserName(), base.expressMentionUserName()),
+                saved.uploadNotifyLevel() != null ? saved.uploadNotifyLevel() : base.uploadNotifyLevel(),
+                saved.ticket1NotifyLevel() != null ? saved.ticket1NotifyLevel() : base.ticket1NotifyLevel(),
+                saved.ticket2NotifyLevel() != null ? saved.ticket2NotifyLevel() : base.ticket2NotifyLevel()
         );
     }
 
@@ -162,6 +168,14 @@ public class NbkiRuntimeSettings {
         return current.expressMentionUserName();
     }
 
+    public NotificationLevel notificationLevel(ExpressNotifier.Stage stage) {
+        return switch (stage) {
+            case UPLOAD -> current.uploadNotifyLevel();
+            case TICKET1 -> current.ticket1NotifyLevel();
+            case TICKET2 -> current.ticket2NotifyLevel();
+        };
+    }
+
     /** Полные значения без маскировки — только для password-gated reveal-эндпоинта. */
     public NbkiOverridableSettings getSettings() {
         return current;
@@ -178,7 +192,8 @@ public class NbkiRuntimeSettings {
                 s.baseUrl(), s.uploadPath(), s.uploadPathnm(), s.ticketBaseUrls(), s.outPath(),
                 s.afWatchMaxConcurrentJobs(), s.expressAlertsEnabled(),
                 maskIfSet(s.expressUrl()), maskIfSet(s.expressToken()), maskIfSet(s.expressGroupChatId()),
-                maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName())
+                maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName()),
+                s.uploadNotifyLevel(), s.ticket1NotifyLevel(), s.ticket2NotifyLevel()
         );
     }
 
@@ -212,7 +227,10 @@ public class NbkiRuntimeSettings {
                 secretOrCurrent(patch.expressToken(), current.expressToken()),
                 secretOrCurrent(patch.expressGroupChatId(), current.expressGroupChatId()),
                 secretOrCurrent(patch.expressMentionUserHuid(), current.expressMentionUserHuid()),
-                secretOrCurrent(patch.expressMentionUserName(), current.expressMentionUserName())
+                secretOrCurrent(patch.expressMentionUserName(), current.expressMentionUserName()),
+                patch.uploadNotifyLevel() != null ? patch.uploadNotifyLevel() : current.uploadNotifyLevel(),
+                patch.ticket1NotifyLevel() != null ? patch.ticket1NotifyLevel() : current.ticket1NotifyLevel(),
+                patch.ticket2NotifyLevel() != null ? patch.ticket2NotifyLevel() : current.ticket2NotifyLevel()
         );
         persist();
         log.info("NBKI настройки: обновлены");
