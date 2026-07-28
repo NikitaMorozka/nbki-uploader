@@ -26,19 +26,29 @@ import LockIcon from '@mui/icons-material/Lock';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
 import SaveIcon from '@mui/icons-material/Save';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import ArticleIcon from '@mui/icons-material/Article';
+import DownloadIcon from '@mui/icons-material/Download';
 import PasswordDialog from './PasswordDialog';
 import {
   getNbkiSettings,
   updateNbkiSettings,
   resetNbkiSettings,
   revealExpressSettings,
+  downloadNbkiLogs,
   parseApiError,
 } from '../api/client';
+import { downloadBase64File } from '../utils/download';
 
 const NOTIFY_LEVEL_OPTIONS = [
   { value: 'ALL', label: 'Все события' },
   { value: 'ERRORS_ONLY', label: 'Только ошибки' },
   { value: 'OFF', label: 'Отключено' },
+];
+
+const LOG_LEVEL_OPTIONS = [
+  { value: 'INFO', label: 'INFO — обычный уровень' },
+  { value: 'DEBUG', label: 'DEBUG — подробнее (запросы, промежуточные шаги)' },
+  { value: 'TRACE', label: 'TRACE — максимально подробно' },
 ];
 
 const EMPTY_FORM = {
@@ -61,6 +71,7 @@ const EMPTY_FORM = {
   uploadNotifyLevel: 'ALL',
   ticket1NotifyLevel: 'ALL',
   ticket2NotifyLevel: 'ALL',
+  logLevel: 'INFO',
 };
 
 function settingsToForm(settings) {
@@ -84,7 +95,13 @@ function settingsToForm(settings) {
     uploadNotifyLevel: settings.uploadNotifyLevel || 'ALL',
     ticket1NotifyLevel: settings.ticket1NotifyLevel || 'ALL',
     ticket2NotifyLevel: settings.ticket2NotifyLevel || 'ALL',
+    logLevel: settings.logLevel || 'INFO',
   };
+}
+
+function toDatetimeLocalValue(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function CertificateField({ label, value, onChange, options, helperText }) {
@@ -127,6 +144,10 @@ export default function NbkiSettingsPage() {
   const [dialogError, setDialogError] = useState(null);
   const [expressRevealed, setExpressRevealed] = useState(false);
   const initialized = useRef(false);
+  const [logFrom, setLogFrom] = useState(() => toDatetimeLocalValue(new Date(Date.now() - 3600000)));
+  const [logTo, setLogTo] = useState(() => toDatetimeLocalValue(new Date()));
+  const [logsDownloading, setLogsDownloading] = useState(false);
+  const [logsError, setLogsError] = useState(null);
 
   const { data, isLoading, error: loadError } = useQuery({
     queryKey: ['nbki-settings'],
@@ -205,6 +226,23 @@ export default function NbkiSettingsPage() {
   const closeDialog = () => {
     setDialogAction(null);
     setDialogError(null);
+  };
+
+  const handleDownloadLogs = async () => {
+    setLogsError(null);
+    setLogsDownloading(true);
+    try {
+      const data = await downloadNbkiLogs(logFrom, logTo);
+      if (data.success && data.fileData) {
+        downloadBase64File(data.fileData, data.downloadFilename || 'nbki-log.log', data.contentType || 'text/plain');
+      } else {
+        setLogsError(data.message || 'Не удалось получить логи');
+      }
+    } catch (err) {
+      setLogsError(parseApiError(err).message);
+    } finally {
+      setLogsDownloading(false);
+    }
   };
 
   const handleConfirmDialog = (password) => {
@@ -363,6 +401,30 @@ export default function NbkiSettingsPage() {
 
           <Divider sx={{ mb: 3, mt: 2 }} />
 
+          <Typography variant="subtitle2" gutterBottom>
+            Логирование
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 1 }}>
+            <FormControl size="small" sx={{ minWidth: { sm: 360 } }}>
+              <InputLabel>Уровень логирования</InputLabel>
+              <Select
+                label="Уровень логирования"
+                value={form.logLevel}
+                onChange={(event) => handleField('logLevel')(event.target.value)}
+              >
+                {LOG_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Применяется сразу после сохранения, без перезапуска. DEBUG/TRACE полезны для разбора
+            конкретного инцидента, но пишут гораздо больше строк — не забудьте вернуть INFO после.
+          </Typography>
+
+          <Divider sx={{ mb: 3, mt: 2 }} />
+
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
             <Typography variant="subtitle2">Алерты в Express</Typography>
             <Chip
@@ -516,6 +578,55 @@ export default function NbkiSettingsPage() {
               Сбросить к .env
             </Button>
           </Stack>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
+            <Avatar sx={{ bgcolor: 'secondary.main' }}>
+              <ArticleIcon />
+            </Avatar>
+            <Box sx={{ flexGrow: 1 }}>
+              <Typography variant="h6">Логи</Typography>
+              <Typography variant="body2" color="text.secondary">
+                Скачать строки лог-файла приложения за промежуток времени
+              </Typography>
+            </Box>
+          </Stack>
+
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} sx={{ mt: 2 }}>
+            <TextField
+              size="small"
+              type="datetime-local"
+              label="С"
+              value={logFrom}
+              onChange={(event) => setLogFrom(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <TextField
+              size="small"
+              type="datetime-local"
+              label="По"
+              value={logTo}
+              onChange={(event) => setLogTo(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <Button
+              variant="contained"
+              startIcon={logsDownloading ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />}
+              onClick={handleDownloadLogs}
+              disabled={logsDownloading || !logFrom || !logTo}
+            >
+              Скачать логи
+            </Button>
+          </Stack>
+
+          {logsError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setLogsError(null)}>
+              {logsError}
+            </Alert>
+          )}
         </CardContent>
       </Card>
 

@@ -1,6 +1,7 @@
 package com.nbkiuploader.infrastructure.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nbkiuploader.domain.model.AppLogLevel;
 import com.nbkiuploader.domain.model.NbkiOverridableSettings;
 import com.nbkiuploader.domain.model.NbkiSettingsPatch;
 import com.nbkiuploader.domain.model.NotificationLevel;
@@ -8,6 +9,8 @@ import com.nbkiuploader.domain.port.CertificateStore;
 import com.nbkiuploader.domain.port.ExpressNotifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.logging.LogLevel;
+import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -28,6 +31,9 @@ public class NbkiRuntimeSettings {
 
     private static final Logger log = LoggerFactory.getLogger(NbkiRuntimeSettings.class);
 
+    /** Пакет приложения, для которого переключается уровень логирования из настроек — без Spring/Tomcat шума. */
+    private static final String APP_LOGGER_PACKAGE = "com.nbkiuploader";
+
     private final Path settingsPath;
     private final AppProperties properties;
     private final CertificateStore certificateStore;
@@ -40,6 +46,7 @@ public class NbkiRuntimeSettings {
         this.objectMapper = objectMapper;
         this.settingsPath = Path.of(properties.dataDir()).resolve("nbki-settings.json");
         this.current = loadInitial();
+        applyLogLevel(current.logLevel());
     }
 
     private static final int MIN_AF_WATCH_CONCURRENT_JOBS = 1;
@@ -56,7 +63,7 @@ public class NbkiRuntimeSettings {
                 properties.af().watchMaxConcurrentJobs(),
                 properties.express().alertsEnabled(), properties.express().url(), properties.express().token(),
                 properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName(),
-                NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL);
+                NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL, AppLogLevel.INFO);
     }
 
     private NbkiOverridableSettings loadInitial() {
@@ -94,7 +101,8 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.expressMentionUserName(), base.expressMentionUserName()),
                 saved.uploadNotifyLevel() != null ? saved.uploadNotifyLevel() : base.uploadNotifyLevel(),
                 saved.ticket1NotifyLevel() != null ? saved.ticket1NotifyLevel() : base.ticket1NotifyLevel(),
-                saved.ticket2NotifyLevel() != null ? saved.ticket2NotifyLevel() : base.ticket2NotifyLevel()
+                saved.ticket2NotifyLevel() != null ? saved.ticket2NotifyLevel() : base.ticket2NotifyLevel(),
+                saved.logLevel() != null ? saved.logLevel() : base.logLevel()
         );
     }
 
@@ -176,6 +184,20 @@ public class NbkiRuntimeSettings {
         };
     }
 
+    public AppLogLevel logLevel() {
+        return current.logLevel();
+    }
+
+    private void applyLogLevel(AppLogLevel level) {
+        try {
+            LoggingSystem loggingSystem = LoggingSystem.get(getClass().getClassLoader());
+            loggingSystem.setLogLevel(APP_LOGGER_PACKAGE, LogLevel.valueOf(level.name()));
+            log.info("Уровень логирования {} установлен: {}", APP_LOGGER_PACKAGE, level);
+        } catch (Exception e) {
+            log.warn("Не удалось применить уровень логирования {}: {}", level, e.getMessage());
+        }
+    }
+
     /** Полные значения без маскировки — только для password-gated reveal-эндпоинта. */
     public NbkiOverridableSettings getSettings() {
         return current;
@@ -193,7 +215,7 @@ public class NbkiRuntimeSettings {
                 s.afWatchMaxConcurrentJobs(), s.expressAlertsEnabled(),
                 maskIfSet(s.expressUrl()), maskIfSet(s.expressToken()), maskIfSet(s.expressGroupChatId()),
                 maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName()),
-                s.uploadNotifyLevel(), s.ticket1NotifyLevel(), s.ticket2NotifyLevel()
+                s.uploadNotifyLevel(), s.ticket1NotifyLevel(), s.ticket2NotifyLevel(), s.logLevel()
         );
     }
 
@@ -230,9 +252,11 @@ public class NbkiRuntimeSettings {
                 secretOrCurrent(patch.expressMentionUserName(), current.expressMentionUserName()),
                 patch.uploadNotifyLevel() != null ? patch.uploadNotifyLevel() : current.uploadNotifyLevel(),
                 patch.ticket1NotifyLevel() != null ? patch.ticket1NotifyLevel() : current.ticket1NotifyLevel(),
-                patch.ticket2NotifyLevel() != null ? patch.ticket2NotifyLevel() : current.ticket2NotifyLevel()
+                patch.ticket2NotifyLevel() != null ? patch.ticket2NotifyLevel() : current.ticket2NotifyLevel(),
+                patch.logLevel() != null ? patch.logLevel() : current.logLevel()
         );
         persist();
+        applyLogLevel(current.logLevel());
         log.info("NBKI настройки: обновлены");
         return current;
     }
@@ -244,6 +268,7 @@ public class NbkiRuntimeSettings {
         } catch (IOException ignored) {
             // не критично
         }
+        applyLogLevel(current.logLevel());
         log.info("NBKI настройки: сброшены к значениям по умолчанию");
         return current;
     }
