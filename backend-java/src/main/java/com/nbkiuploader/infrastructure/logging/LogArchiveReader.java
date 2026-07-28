@@ -41,6 +41,22 @@ public class LogArchiveReader {
         this.logFile = logFileName == null || logFileName.isBlank() ? null : Path.of(logFileName);
     }
 
+    /** Понятная причина, почему список файлов может оказаться пустым — чтобы не путать
+     * "лог-файл не настроен/не найден" с "файл есть, но за этот период в нём ничего нет". */
+    public String unavailabilityReason() {
+        if (logFile == null) {
+            return "Логирование в файл не настроено (logging.file.name пусто)";
+        }
+        Path dir = logFile.getParent();
+        if (dir == null || !Files.isDirectory(dir)) {
+            return "Папка с логами не найдена на сервере: " + dir;
+        }
+        if (listLogFiles().isEmpty()) {
+            return "Лог-файл не найден: " + logFile;
+        }
+        return null;
+    }
+
     /** Строки всех найденных лог-файлов с меткой времени в [from, to], в хронологическом порядке. */
     public byte[] readRange(Instant from, Instant to) {
         StringBuilder out = new StringBuilder();

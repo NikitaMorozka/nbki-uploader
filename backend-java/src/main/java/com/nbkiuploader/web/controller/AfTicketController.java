@@ -115,9 +115,12 @@ public class AfTicketController {
                     result.errorInfo() != null ? result.errorInfo().errorCode() : null,
                     result.errorInfo() != null ? result.errorInfo().errorMessage() : null,
                     null, null);
+            // Тикет 2 без ошибки — финальная фаза "done" (как и в автоматическом опросе
+            // AfWatchScheduler), а не "ticket2_ok": это конечный статус документа, а не
+            // промежуточный, иначе документ навсегда остаётся висеть в "Тикет 2 получен".
             String phase = ticketNumber == 1
                     ? (hasError ? "ticket1_error" : "ticket1_ok")
-                    : (hasError ? "ticket2_error" : "ticket2_ok");
+                    : (hasError ? "ticket2_error" : "done");
             journalRepository.writeStatus(result.documentBaseName(), String.valueOf(Year.now().getValue()), ticketNumber == 1
                     ? new AfStatusPatch("manual", phase, null, null, null, null, ticketEntry, null, null, null, null)
                     : new AfStatusPatch("manual", phase, null, null, null, null, null, ticketEntry, null, null, null));

@@ -162,6 +162,7 @@ export default function TicketsSection({
   downloadLabel = 'Скачать ZIP',
   pollInfoExtra,
   bare = false,
+  currentDocumentLabel,
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
@@ -180,6 +181,16 @@ export default function TicketsSection({
           <Typography variant="h6" gutterBottom>
             Получение тикетов
           </Typography>
+        )}
+
+        {currentDocumentLabel && (
+          <Chip
+            icon={<ReceiptLongIcon />}
+            label={`Тикеты запрашиваются для: ${currentDocumentLabel}`}
+            color="primary"
+            variant="outlined"
+            sx={{ mb: 2 }}
+          />
         )}
 
         <Alert severity="info" sx={{ mb: 2 }}>

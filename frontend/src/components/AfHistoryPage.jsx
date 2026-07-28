@@ -39,6 +39,7 @@ import {
   getConfigAf,
   getAfHistory,
   searchAfJournal,
+  activateAfDocument,
   downloadAfJournal,
   cancelAfWatchJob,
   setAfDocumentStatus,
@@ -290,6 +291,10 @@ function ManualAfUploadSection({ onUploaded }) {
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
 
+  const [docQuery, setDocQuery] = useState('');
+  const [docChecking, setDocChecking] = useState(false);
+  const [docCheckError, setDocCheckError] = useState(null);
+
   const { data: config } = useQuery({
     queryKey: ['config-af'],
     queryFn: getConfigAf,
@@ -312,6 +317,27 @@ function ManualAfUploadSection({ onUploaded }) {
     }
     setSelectedFile(file);
     setGlobalError(null);
+  };
+
+  const handleActivateDocument = async () => {
+    const q = docQuery.trim();
+    if (!q) return;
+
+    setDocChecking(true);
+    setDocCheckError(null);
+    try {
+      const data = await activateAfDocument(q);
+      if (!data.success) {
+        setDocCheckError(data.message || 'Документ не найден');
+        return;
+      }
+      setTicketStates({});
+      queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
+    } catch (err) {
+      setDocCheckError(parseApiError(err).message);
+    } finally {
+      setDocChecking(false);
+    }
   };
 
   const updateTicketPollState = useCallback((ticketNumber, patch) => {
@@ -611,10 +637,48 @@ function ManualAfUploadSection({ onUploaded }) {
 
         <Divider sx={{ my: 3 }} />
 
+        <Typography variant="subtitle2" gutterBottom>
+          Выбрать другой документ для запроса тикетов
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          По умолчанию тикеты запрашиваются для только что отправленного файла. Чтобы запросить
+          тикеты для другого документа из журнала — введите его номер/имя и нажмите «Выбрать».
+        </Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 1 }}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Номер / имя XML"
+            placeholder="9N01BB000001_20260616_130605_AF"
+            value={docQuery}
+            onChange={(event) => setDocQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') handleActivateDocument();
+            }}
+          />
+          <Button
+            variant="outlined"
+            startIcon={docChecking ? <CircularProgress size={18} color="inherit" /> : <SearchIcon />}
+            onClick={handleActivateDocument}
+            disabled={docChecking || !docQuery.trim()}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Выбрать
+          </Button>
+        </Stack>
+        {docCheckError && (
+          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDocCheckError(null)}>
+            {docCheckError}
+          </Alert>
+        )}
+
+        <Divider sx={{ my: 3 }} />
+
         <TicketsSection
           bare
           ticketCount={ticketCount}
           enabled={ticketsEnabled}
+          currentDocumentLabel={lastUploadedFile}
           ticketStates={ticketStates}
           submission={lastFileData?.submission}
           ticketUrls={lastFileData?.ticketUrls}
@@ -785,8 +849,6 @@ export default function AfHistoryPage() {
 
   return (
     <Stack spacing={3}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems="flex-start">
-      <Box sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -969,9 +1031,7 @@ export default function AfHistoryPage() {
           )}
         </CardContent>
       </Card>
-      </Box>
 
-      <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -1048,8 +1108,6 @@ export default function AfHistoryPage() {
           </CardContent>
         </Card>
       )}
-      </Stack>
-      </Stack>
 
       <ManualAfUploadSection onUploaded={fetchHistory} />
 

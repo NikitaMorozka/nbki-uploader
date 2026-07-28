@@ -266,6 +266,11 @@ export async function searchAfJournal(query) {
   return data;
 }
 
+export async function activateAfDocument(documentBaseName) {
+  const { data } = await api.post('/af/journal/activate', { documentBaseName });
+  return data;
+}
+
 export async function getAfWatchStatus() {
   const { data } = await api.get('/af/watch/status');
   return data;

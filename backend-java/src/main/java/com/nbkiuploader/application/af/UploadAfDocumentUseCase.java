@@ -1,6 +1,8 @@
 package com.nbkiuploader.application.af;
 
+import com.nbkiuploader.domain.ExpressAlertMessages;
 import com.nbkiuploader.domain.model.af.AfStatusPatch;
+import com.nbkiuploader.domain.port.ExpressNotifier;
 import com.nbkiuploader.domain.port.af.AfJournalRepository;
 import com.nbkiuploader.domain.port.af.AfLastUploadedFileStore;
 import com.nbkiuploader.domain.port.af.AfSubmissionStateRepository;
@@ -30,17 +32,19 @@ public class UploadAfDocumentUseCase {
     private final AfSubmissionStateRepository submissionStateRepository;
     private final AfJournalRepository journalRepository;
     private final AfLastUploadedFileStore lastUploadedFileStore;
+    private final ExpressNotifier expressNotifier;
     private final Executor executor;
     private final AtomicBoolean jobRunning = new AtomicBoolean(false);
 
     public UploadAfDocumentUseCase(SignAndUploadAfDocumentUseCase signAndUploadUseCase,
                                     AfSubmissionStateRepository submissionStateRepository,
                                     AfJournalRepository journalRepository, AfLastUploadedFileStore lastUploadedFileStore,
-                                    Executor nbkiTaskExecutor) {
+                                    ExpressNotifier expressNotifier, Executor nbkiTaskExecutor) {
         this.signAndUploadUseCase = signAndUploadUseCase;
         this.submissionStateRepository = submissionStateRepository;
         this.journalRepository = journalRepository;
         this.lastUploadedFileStore = lastUploadedFileStore;
+        this.expressNotifier = expressNotifier;
         this.executor = nbkiTaskExecutor;
     }
 
@@ -69,7 +73,12 @@ public class UploadAfDocumentUseCase {
                 lastUploadedFileStore.saveLastUploadedFile(result.outputFilename());
             }
 
-            if (result.success()) {
+            // HTTP 409 — AF уже получал файл с таким именем раньше: это не ошибка отправки, а
+            // сигнал, что документ уже принят (см. SignAndUploadAfDocumentUseCase, где по этой же
+            // причине пропущено обычное уведомление "ошибка отправки"). Обрабатываем как принятый.
+            boolean accepted = result.success() || result.status() == 409;
+
+            if (accepted) {
                 // Как у НБКИ (zip хранит и исходник, и подписанную версию) — исходный XML тоже
                 // остаётся в журнале, а не только итоговый подписанный/сжатый файл.
                 try {
@@ -79,24 +88,30 @@ public class UploadAfDocumentUseCase {
                 }
             }
 
-            String errorMessage = result.success() ? null : (result.body() != null ? result.body() : result.statusText());
+            if (result.status() == 409) {
+                log.warn("AF: AF уже получал этот файл раньше (HTTP 409) — не ошибка, продолжаем как принятый: documentBaseName={}", documentBaseName);
+                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, false,
+                        ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
+            }
+
+            String errorMessage = accepted ? null : (result.body() != null ? result.body() : result.statusText());
 
             submissionStateRepository.updateUpload(
                     "completed",
-                    result.success() ? "Файл отправлен (AF)" : "Ошибка при отправке информации о мошенничестве",
-                    errorMessage, result.success(), result.body(), result.outputFilename());
+                    accepted ? "Файл отправлен (AF)" : "Ошибка при отправке информации о мошенничестве",
+                    errorMessage, accepted, result.body(), result.outputFilename());
 
             journalRepository.writeStatus(documentBaseName, year, new AfStatusPatch(
                     null,
-                    result.success() ? "waiting_ticket1" : "upload_failed",
+                    accepted ? "waiting_ticket1" : "upload_failed",
                     null,
                     errorMessage,
-                    result.success() ? Instant.now().toString() : null,
+                    accepted ? Instant.now().toString() : null,
                     result.outputFilename(),
                     null, null, null, null, null));
 
-            log.info("AF: фоновая отправка завершена: documentBaseName={}, success={}, outputFilename={}",
-                    documentBaseName, result.success(), result.outputFilename());
+            log.info("AF: фоновая отправка завершена: documentBaseName={}, success={}, status={}, outputFilename={}",
+                    documentBaseName, accepted, result.status(), result.outputFilename());
         } catch (Exception err) {
             log.error("AF: фоновая отправка: ошибка", err);
             submissionStateRepository.updateUpload("failed", "Ошибка подготовки или отправки", err.getMessage(), false, null, null);
