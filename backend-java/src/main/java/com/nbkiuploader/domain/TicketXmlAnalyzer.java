@@ -24,8 +24,22 @@ public final class TicketXmlAnalyzer {
             "<errorCode>([\\s\\S]*?)</errorCode>", Pattern.CASE_INSENSITIVE);
     private static final Pattern ERROR_MESSAGE = Pattern.compile(
             "<errorMessage>([\\s\\S]*?)</errorMessage>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OUTGOING_DOC_NUMBER = Pattern.compile(
+            "<outgoingDocNumber>([\\s\\S]*?)</outgoingDocNumber>", Pattern.CASE_INSENSITIVE);
 
     private TicketXmlAnalyzer() {
+    }
+
+    /**
+     * Номер документа, которым AF сам подписывает квитанцию (DocInfo/outgoingDocNumber) —
+     * по нему можно проверить, что площадка вернула тикет именно того документа, который
+     * запрашивали, а не чужой (площадки AF иногда путают ответы между близкими по времени
+     * запросами).
+     */
+    public static String extractOutgoingDocNumber(String xml) {
+        if (xml == null || xml.isEmpty()) return null;
+        Matcher m = OUTGOING_DOC_NUMBER.matcher(xml);
+        return m.find() ? m.group(1).trim() : null;
     }
 
     public static boolean hasAcceptanceStatusOk(String xml) {
