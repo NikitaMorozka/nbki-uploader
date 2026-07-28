@@ -145,6 +145,11 @@ export async function revealExpressSettings(password) {
   return data;
 }
 
+export async function downloadNbkiLogs(from, to) {
+  const { data } = await api.get('/nbki/settings/logs', { params: { from, to } });
+  return data;
+}
+
 export async function searchJournal(query) {
   const { data } = await api.get('/journal/search', { params: { q: query } });
   return data;

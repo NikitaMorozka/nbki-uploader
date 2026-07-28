@@ -68,6 +68,7 @@ public class UploadNbkiDocumentUseCase {
     /** Регистрирует отправку и запускает фоновую обработку — вызывающий получает управление сразу. */
     public String accept(Path xmlPath, String originalName, Path jobDir) {
         String documentBaseName = stripExtension(originalName);
+        log.info("НБКИ отправка: принят файл в обработку: documentBaseName={}, originalName={}", documentBaseName, originalName);
         submissionStateRepository.createSubmission(documentBaseName, originalName);
         jobRunning.set(true);
         executor.execute(() -> runJob(xmlPath, originalName, documentBaseName, jobDir));
@@ -83,18 +84,26 @@ public class UploadNbkiDocumentUseCase {
         try {
             Path workDir = xmlPath.toAbsolutePath().getParent();
 
+            log.info("НБКИ отправка: подпись XML: documentBaseName={}", documentBaseName);
             sigPath = cryptoSigner.signDetached(xmlPath, documentBaseName, workDir);
+
             zipPath = workDir.resolve(documentBaseName + ".zip");
             archivePacker.pack(zipPath, List.of(xmlPath, sigPath));
+            log.info("НБКИ отправка: XML и подпись упакованы в ZIP: documentBaseName={}, zipPath={}", documentBaseName, zipPath);
+
             encPath = cryptoSigner.encrypt(zipPath, documentBaseName, workDir);
             String outputFilename = encPath.getFileName().toString();
+            log.info("НБКИ отправка: ZIP зашифрован: documentBaseName={}, outputFilename={}", documentBaseName, outputFilename);
 
             UploadResult uploadResult;
             try {
                 String url = settings.baseUrl() + settings.uploadPath();
+                log.info("НБКИ отправка: вызов загрузки: documentBaseName={}, url={}", documentBaseName, url);
                 uploadResult = transport.upload(url, encPath, settings.uploadPathnm());
+                log.info("НБКИ отправка: ответ сервера: documentBaseName={}, status={}, statusText={}",
+                        documentBaseName, uploadResult.status(), uploadResult.statusText());
             } catch (Exception uploadErr) {
-                log.error("Ошибка отправки в НБКИ", uploadErr);
+                log.error("Ошибка отправки в НБКИ: documentBaseName={}", documentBaseName, uploadErr);
                 uploadResult = new UploadResult(0, "Upload Error", uploadErr.getMessage(), false);
             }
 
@@ -103,8 +112,9 @@ public class UploadNbkiDocumentUseCase {
                     byte[] zipBytes = Files.readAllBytes(zipPath);
                     journalRepository.prepareDocumentDir(documentBaseName);
                     journalRepository.saveZip(documentBaseName, zipBytes);
+                    log.info("НБКИ отправка: ZIP сохранён в журнал: documentBaseName={}", documentBaseName);
                 } catch (IOException saveErr) {
-                    log.warn("Не удалось сохранить ZIP в журнал: {}", saveErr.getMessage());
+                    log.warn("Не удалось сохранить ZIP в журнал: documentBaseName={}, ошибка={}", documentBaseName, saveErr.getMessage());
                 }
             }
 
@@ -127,7 +137,7 @@ public class UploadNbkiDocumentUseCase {
             log.info("Фоновая отправка завершена: documentBaseName={}, success={}, outputFilename={}",
                     documentBaseName, uploadResult.success(), outputFilename);
         } catch (Exception transformErr) {
-            log.error("Ошибка подготовки файла", transformErr);
+            log.error("Ошибка подготовки файла: documentBaseName={}", documentBaseName, transformErr);
             submissionStateRepository.updateUpload("failed", "Ошибка подготовки или отправки",
                     transformErr.getMessage(), false, null, null);
             expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
@@ -136,6 +146,7 @@ public class UploadNbkiDocumentUseCase {
             cleanup(sigPath, zipPath, encPath);
             deleteJobDir(jobDir);
             jobRunning.set(false);
+            log.debug("НБКИ отправка: временные файлы очищены: documentBaseName={}", documentBaseName);
         }
     }
 

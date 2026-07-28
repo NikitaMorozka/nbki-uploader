@@ -10,6 +10,8 @@ import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.domain.port.LastUploadedFileStore;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,8 @@ import java.util.Map;
 /** Опрос и получение квитанций НБКИ — аналог GET /ticket/:number[/file|/xml] из api.js. */
 @RestController
 public class NbkiTicketController {
+
+    private static final Logger log = LoggerFactory.getLogger(NbkiTicketController.class);
 
     private final FetchNbkiTicketUseCase fetchTicketUseCase;
     private final LastUploadedFileStore lastUploadedFileStore;
@@ -60,6 +64,7 @@ public class NbkiTicketController {
         PollCheckResult pollCheck = submissionStateRepository.canPollTicket(ticketNumber, manual, intervalMs);
 
         if (!pollCheck.allowed()) {
+            log.info("Тикет {}: запрос отклонён: manual={}, причина={}", ticketNumber, manual, pollCheck.reason());
             if (pollCheck.retryAfterSec() != null) {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("success", false);
@@ -77,6 +82,7 @@ public class NbkiTicketController {
         }
 
         submissionStateRepository.recordPoll(ticketNumber);
+        log.info("Тикет {}: запрос принят: manual={}, lastFile={}", ticketNumber, manual, lastFile.get());
 
         // Имя документа берём из самого запрашиваемого файла, а не из отдельно живущего
         // submissionState — иначе при рассинхроне (например, между отправкой и опросом успели

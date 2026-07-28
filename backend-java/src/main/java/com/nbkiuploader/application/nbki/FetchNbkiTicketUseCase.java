@@ -84,8 +84,11 @@ public class FetchNbkiTicketUseCase {
         List<TicketFetchOutcome.AttemptSummary> attemptSummaries = attempts.stream()
                 .map(a -> new TicketFetchOutcome.AttemptSummary(a.target().host(), a.target().variant(), a.target().url(), a.result().status()))
                 .toList();
+        log.debug("Запрос тикета НБКИ: ответы площадок: ticketNumber={}, attempts={}", ticketNumber, attemptSummaries);
 
         if (chosen != null && chosen.result().status() == 200 && chosen.result().data() != null) {
+            log.info("Запрос тикета НБКИ: тикет получен: ticketNumber={}, host={}, usedFallback={}",
+                    ticketNumber, chosen.target().host(), usedFallback);
             DecryptResult decrypted = decryptTicket(chosen.result().data(), chosen.target().filename(), ticketNumber);
             String ticketXml = ZipXmlExtractor.extractFirstXml(decrypted.data());
 
@@ -120,6 +123,8 @@ public class FetchNbkiTicketUseCase {
         boolean allNotReady = !attempts.isEmpty() && attempts.stream().allMatch(a -> a.result().status() == 404);
         int status = chosen != null ? chosen.result().status() : 404;
         String statusText = chosen != null ? chosen.result().statusText() : "Not Found";
+        log.info("Запрос тикета НБКИ: тикет ещё не готов или ошибка: ticketNumber={}, status={}, allNotReady={}",
+                ticketNumber, status, allNotReady);
 
         return new TicketFetchOutcome(status, statusText, allNotReady, false, null, usedFallback,
                 null, null, null, null, null, plan.targets(), null, null, attemptSummaries);
@@ -141,6 +146,8 @@ public class FetchNbkiTicketUseCase {
             try {
                 cryptoSigner.decrypt(encPath, outPath);
                 byte[] decrypted = Files.readAllBytes(outPath);
+                log.debug("Запрос тикета НБКИ: расшифровано: ticketNumber={}, filename={}, bytes={}",
+                        ticketNumber, decryptedName, decrypted.length);
                 return new DecryptResult(decrypted, decryptedName);
             } finally {
                 Files.deleteIfExists(encPath);

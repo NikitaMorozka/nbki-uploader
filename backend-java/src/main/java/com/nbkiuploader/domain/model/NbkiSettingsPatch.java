@@ -22,6 +22,7 @@ public record NbkiSettingsPatch(
         String expressMentionUserName,
         NotificationLevel uploadNotifyLevel,
         NotificationLevel ticket1NotifyLevel,
-        NotificationLevel ticket2NotifyLevel
+        NotificationLevel ticket2NotifyLevel,
+        AppLogLevel logLevel
 ) {
 }

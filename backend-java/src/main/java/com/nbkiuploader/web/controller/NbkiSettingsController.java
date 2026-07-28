@@ -1,17 +1,26 @@
 package com.nbkiuploader.web.controller;
 
+import com.nbkiuploader.domain.model.AppLogLevel;
 import com.nbkiuploader.domain.model.NbkiOverridableSettings;
 import com.nbkiuploader.domain.model.NbkiSettingsPatch;
 import com.nbkiuploader.domain.model.NotificationLevel;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
+import com.nbkiuploader.infrastructure.logging.LogArchiveReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,10 +29,14 @@ import java.util.Map;
 @RestController
 public class NbkiSettingsController {
 
-    private final NbkiRuntimeSettings settings;
+    private static final Logger log = LoggerFactory.getLogger(NbkiSettingsController.class);
 
-    public NbkiSettingsController(NbkiRuntimeSettings settings) {
+    private final NbkiRuntimeSettings settings;
+    private final LogArchiveReader logArchiveReader;
+
+    public NbkiSettingsController(NbkiRuntimeSettings settings, LogArchiveReader logArchiveReader) {
         this.settings = settings;
+        this.logArchiveReader = logArchiveReader;
     }
 
     @GetMapping("/api/nbki/settings")
@@ -40,8 +53,10 @@ public class NbkiSettingsController {
     public ResponseEntity<Map<String, Object>> revealExpress(@RequestBody Map<String, Object> requestBody) {
         String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
         if (!settings.verifyPassword(password)) {
+            log.warn("Настройки НБКИ: неверный пароль при попытке раскрыть Express-секреты");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
         }
+        log.info("Настройки НБКИ: раскрыты секреты Express");
 
         NbkiOverridableSettings full = settings.getSettings();
         Map<String, Object> express = new LinkedHashMap<>();
@@ -58,15 +73,49 @@ public class NbkiSettingsController {
     public ResponseEntity<Map<String, Object>> update(@RequestBody Map<String, Object> requestBody) {
         String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
         if (!settings.verifyPassword(password)) {
+            log.warn("Настройки НБКИ: неверный пароль при попытке изменить настройки");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
         }
 
         try {
             settings.updateSettings(patchFrom(requestBody));
+            log.info("Настройки НБКИ: изменены полями: {}", requestBody.keySet());
             return ResponseEntity.ok(Map.of("success", true, "settings", settings.getMaskedSettings()));
         } catch (Exception e) {
+            log.warn("Настройки НБКИ: ошибка применения изменений: {}", e.getMessage());
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
+    }
+
+    /** Выгрузка строк лог-файла приложения за промежуток времени — from/to в формате datetime-local (без TZ, локальное время сервера). */
+    @GetMapping("/api/nbki/settings/logs")
+    public ResponseEntity<Map<String, Object>> downloadLogs(@RequestParam String from, @RequestParam String to) {
+        Instant fromInstant;
+        Instant toInstant;
+        try {
+            fromInstant = parseLocal(from);
+            toInstant = parseLocal(to);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Некорректный диапазон дат"));
+        }
+        if (toInstant.isBefore(fromInstant)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Начало диапазона позже конца"));
+        }
+
+        log.info("Настройки НБКИ: запрошена выгрузка логов: from={}, to={}", fromInstant, toInstant);
+        byte[] data = logArchiveReader.readRange(fromInstant, toInstant);
+        String filename = "nbki-log_" + from.replace(":", "-") + "_" + to.replace(":", "-") + ".log";
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("downloadFilename", filename);
+        body.put("contentType", "text/plain");
+        body.put("fileData", Base64.getEncoder().encodeToString(data));
+        return ResponseEntity.ok(body);
+    }
+
+    private Instant parseLocal(String value) {
+        return LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant();
     }
 
     @PostMapping("/api/nbki/settings/reset")
@@ -74,10 +123,12 @@ public class NbkiSettingsController {
         String password = requestBody == null || requestBody.get("password") == null
                 ? null : String.valueOf(requestBody.get("password"));
         if (!settings.verifyPassword(password)) {
+            log.warn("Настройки НБКИ: неверный пароль при попытке сброса настроек");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
         }
 
         settings.resetToDefaults();
+        log.info("Настройки НБКИ: сброшены к значениям из .env");
         return ResponseEntity.ok(Map.of("success", true, "settings", settings.getMaskedSettings()));
     }
 
@@ -110,7 +161,8 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("expressMentionUserName")),
                 notificationLevelOrNull(body.get("uploadNotifyLevel")),
                 notificationLevelOrNull(body.get("ticket1NotifyLevel")),
-                notificationLevelOrNull(body.get("ticket2NotifyLevel"))
+                notificationLevelOrNull(body.get("ticket2NotifyLevel")),
+                logLevelOrNull(body.get("logLevel"))
         );
     }
 
@@ -118,6 +170,15 @@ public class NbkiSettingsController {
         if (value == null) return null;
         try {
             return NotificationLevel.valueOf(String.valueOf(value).trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private AppLogLevel logLevelOrNull(Object value) {
+        if (value == null) return null;
+        try {
+            return AppLogLevel.valueOf(String.valueOf(value).trim().toUpperCase());
         } catch (IllegalArgumentException e) {
             return null;
         }

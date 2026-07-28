@@ -11,6 +11,8 @@ import com.nbkiuploader.domain.port.NbkiTransport;
 import com.nbkiuploader.domain.port.SubmissionStateRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,6 +31,8 @@ import java.util.Optional;
 /** Журнал отправленных документов — аналог /journal/*, /last-file, /config из api.js. */
 @RestController
 public class NbkiJournalController {
+
+    private static final Logger log = LoggerFactory.getLogger(NbkiJournalController.class);
 
     private final JournalRepository journalRepository;
     private final RefreshJournalTicketsUseCase refreshUseCase;
@@ -78,6 +82,7 @@ public class NbkiJournalController {
         if (documentBaseName.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите documentBaseName"));
         }
+        log.info("Журнал НБКИ: запрошено обновление тикетов с сервера: documentBaseName={}, year={}", documentBaseName, yearParam);
 
         List<DocumentMatch> matches = journalRepository.findDocuments(documentBaseName).stream()
                 .filter(m -> m.documentBaseName().equals(documentBaseName))
@@ -89,6 +94,7 @@ public class NbkiJournalController {
                 .orElse(null);
 
         if (match == null) {
+            log.warn("Журнал НБКИ: обновление тикетов — документ не найден: documentBaseName={}", documentBaseName);
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
                     "success", false, "message", "Папка документа «" + documentBaseName + "» не найдена в журнале"));
         }
@@ -100,6 +106,8 @@ public class NbkiJournalController {
         submissionStateRepository.resetTickets();
 
         RefreshJournalTicketsUseCase.RefreshResult refresh = refreshUseCase.refresh(documentBaseName, match.year(), uploadedFilename);
+        log.info("Журнал НБКИ: обновление тикетов завершено: documentBaseName={}, tickets={}",
+                documentBaseName, refresh.tickets().keySet());
 
         Map<Integer, Object> tickets = new LinkedHashMap<>();
         for (var entry : refresh.tickets().entrySet()) {
@@ -128,6 +136,7 @@ public class NbkiJournalController {
         if (documentBaseName.isBlank() || year.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите documentBaseName и year"));
         }
+        log.info("Журнал НБКИ: скачивание папки: documentBaseName={}, year={}", documentBaseName, year);
 
         DocumentArchive archive = journalRepository.createDocumentArchive(documentBaseName, year);
 
