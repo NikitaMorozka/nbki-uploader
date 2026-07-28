@@ -161,6 +161,7 @@ export default function TicketsSection({
   disabledHint = 'Сначала отправьте файл в НБКИ или выберите документ в журнале',
   downloadLabel = 'Скачать ZIP',
   pollInfoExtra,
+  bare = false,
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const tickets = Array.from({ length: ticketCount }, (_, i) => i + 1);
@@ -173,12 +174,13 @@ export default function TicketsSection({
     return () => clearInterval(timer);
   }, []);
 
-  return (
-    <Card>
-      <CardContent>
-        <Typography variant="h6" gutterBottom>
-          Получение тикетов
-        </Typography>
+  const content = (
+    <>
+        {!bare && (
+          <Typography variant="h6" gutterBottom>
+            Получение тикетов
+          </Typography>
+        )}
 
         <Alert severity="info" sx={{ mb: 2 }}>
           После отправки XML тикеты <strong>1</strong> и <strong>2</strong> опрашиваются{' '}
@@ -324,7 +326,14 @@ export default function TicketsSection({
             );
           })}
         </Stack>
-      </CardContent>
+    </>
+  );
+
+  if (bare) return content;
+
+  return (
+    <Card>
+      <CardContent>{content}</CardContent>
     </Card>
   );
 }

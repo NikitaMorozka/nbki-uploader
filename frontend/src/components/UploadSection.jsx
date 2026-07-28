@@ -22,15 +22,17 @@ export default function UploadSection({
   isUploading,
   lastUploadedFile,
   uploadSuccess,
+  bare = false,
 }) {
   const inputRef = useRef(null);
 
-  return (
-    <Card>
-      <CardContent>
+  const content = (
+    <>
+      {!bare && (
         <Typography variant="h6" gutterBottom>
           {title}
         </Typography>
+      )}
 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Формат: XML
@@ -86,7 +88,14 @@ export default function UploadSection({
             Последний отправленный файл: <strong>{lastUploadedFile}</strong>
           </Typography>
         )}
-      </CardContent>
+    </>
+  );
+
+  if (bare) return content;
+
+  return (
+    <Card>
+      <CardContent>{content}</CardContent>
     </Card>
   );
 }

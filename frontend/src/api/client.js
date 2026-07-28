@@ -155,6 +155,12 @@ export async function searchJournal(query) {
   return data;
 }
 
+export async function getNbkiHistory(params = { period: '24h' }) {
+  const query = params.from && params.to ? { from: params.from, to: params.to } : { period: params.period || '24h' };
+  const { data } = await api.get('/journal/history', { params: query });
+  return data;
+}
+
 export async function refreshJournalTickets(documentBaseName, year) {
   const { data } = await api.post('/journal/refresh', { documentBaseName, year });
   return data;

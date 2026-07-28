@@ -34,6 +34,13 @@ public class NbkiJournalController {
 
     private static final Logger log = LoggerFactory.getLogger(NbkiJournalController.class);
 
+    private static final Map<String, Long> PERIODS = Map.of(
+            "30m", 30 * 60 * 1000L,
+            "2h", 2 * 60 * 60 * 1000L,
+            "24h", 24 * 60 * 60 * 1000L,
+            "7d", 7 * 24 * 60 * 60 * 1000L
+    );
+
     private final JournalRepository journalRepository;
     private final RefreshJournalTicketsUseCase refreshUseCase;
     private final LastUploadedFileStore lastUploadedFileStore;
@@ -72,6 +79,50 @@ public class NbkiJournalController {
         body.put("count", documents.size());
         body.put("documents", documents);
         return ResponseEntity.ok(body);
+    }
+
+    @GetMapping("/api/journal/history")
+    public ResponseEntity<Map<String, Object>> history(@RequestParam(value = "from", required = false) String fromRaw,
+                                                         @RequestParam(value = "to", required = false) String toRaw,
+                                                         @RequestParam(value = "period", required = false) String periodParam) {
+        Long from = parseTimestamp(fromRaw);
+        Long to = parseTimestamp(toRaw);
+
+        if (from != null && to != null) {
+            var documents = journalRepository.listDocuments(from, to);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("success", true);
+            body.put("from", from);
+            body.put("to", to);
+            body.put("count", documents.size());
+            body.put("documents", documents);
+            return ResponseEntity.ok(body);
+        }
+
+        String period = periodParam == null || periodParam.isBlank() ? "24h" : periodParam.trim();
+        long periodMs = PERIODS.getOrDefault(period, PERIODS.get("24h"));
+        long now = System.currentTimeMillis();
+        var documents = journalRepository.listDocuments(now - periodMs, now);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("period", period);
+        body.put("count", documents.size());
+        body.put("documents", documents);
+        return ResponseEntity.ok(body);
+    }
+
+    private Long parseTimestamp(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            try {
+                return java.time.Instant.parse(raw.trim()).toEpochMilli();
+            } catch (Exception ex) {
+                return null;
+            }
+        }
     }
 
     @PostMapping("/api/journal/refresh")

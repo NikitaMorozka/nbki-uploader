@@ -1,8 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Box, Snackbar, Alert } from '@mui/material';
+import { Box, Stack, Snackbar, Alert } from '@mui/material';
 import UploadSection from './UploadSection';
 import JournalSearchSection from './JournalSearchSection';
+import NbkiHistorySection from './NbkiHistorySection';
 import TicketsSection from './TicketsSection';
 import ErrorAlert from './ErrorAlert';
 import {
@@ -372,38 +373,46 @@ export default function MainPage({ active = true }) {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-        <UploadSection
-          title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
-          selectedFile={selectedFile}
-          onFileSelect={handleFileSelect}
-          onUpload={handleUpload}
-          isUploading={uploadMutation.isPending}
-          lastUploadedFile={lastUploadedFile}
-          uploadSuccess={uploadSuccess}
-        />
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems="flex-start">
+          <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
+            <UploadSection
+              title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
+              selectedFile={selectedFile}
+              onFileSelect={handleFileSelect}
+              onUpload={handleUpload}
+              isUploading={uploadMutation.isPending}
+              lastUploadedFile={lastUploadedFile}
+              uploadSuccess={uploadSuccess}
+            />
 
-        <JournalSearchSection
-          onDocumentActivated={() => {
-            queryClient.invalidateQueries({ queryKey: ['last-file'] });
-            setTicketStates({});
-          }}
-        />
+            <TicketsSection
+              ticketCount={ticketCount}
+              enabled={ticketsEnabled}
+              ticketStates={ticketStates}
+              submission={lastFileData?.submission}
+              ticketUrls={lastFileData?.ticketUrls}
+              pollIntervals={{
+                ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+                ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+              }}
+              onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+              onStopPolling={handleStopPolling}
+              onDownload={handleDownload}
+              ticketBaseUrls={config?.nbkiTicketBaseUrls}
+            />
+          </Stack>
 
-        <TicketsSection
-          ticketCount={ticketCount}
-          enabled={ticketsEnabled}
-          ticketStates={ticketStates}
-          submission={lastFileData?.submission}
-          ticketUrls={lastFileData?.ticketUrls}
-          pollIntervals={{
-            ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-            ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-          }}
-          onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-          onStopPolling={handleStopPolling}
-          onDownload={handleDownload}
-          ticketBaseUrls={config?.nbkiTicketBaseUrls}
-        />
+          <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
+            <JournalSearchSection
+              onDocumentActivated={() => {
+                queryClient.invalidateQueries({ queryKey: ['last-file'] });
+                setTicketStates({});
+              }}
+            />
+
+            <NbkiHistorySection />
+          </Stack>
+        </Stack>
       </Box>
 
       <Snackbar

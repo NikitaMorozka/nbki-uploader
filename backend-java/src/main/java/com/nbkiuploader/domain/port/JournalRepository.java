@@ -3,6 +3,7 @@ package com.nbkiuploader.domain.port;
 import com.nbkiuploader.domain.model.DocumentArchive;
 import com.nbkiuploader.domain.model.DocumentMatch;
 import com.nbkiuploader.domain.model.DocumentSnapshot;
+import com.nbkiuploader.domain.model.NbkiDocumentHistoryEntry;
 
 import java.util.List;
 
@@ -24,4 +25,7 @@ public interface JournalRepository {
     byte[] getTicketZipBytes(String documentBaseName, String year, int ticketNumber);
 
     DocumentArchive createDocumentArchive(String documentBaseName, String year);
+
+    /** Документы за период [fromMs, toMs] со статусом, выведенным по факту наличия файлов в журнале. */
+    List<NbkiDocumentHistoryEntry> listDocuments(long fromMs, long toMs);
 }

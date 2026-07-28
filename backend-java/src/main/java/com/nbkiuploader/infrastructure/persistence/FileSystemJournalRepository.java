@@ -5,6 +5,9 @@ import com.nbkiuploader.domain.exception.NotFoundException;
 import com.nbkiuploader.domain.model.DocumentArchive;
 import com.nbkiuploader.domain.model.DocumentMatch;
 import com.nbkiuploader.domain.model.DocumentSnapshot;
+import com.nbkiuploader.domain.model.NbkiDocumentHistoryEntry;
+import com.nbkiuploader.domain.model.NbkiDocumentStatus;
+import com.nbkiuploader.domain.model.NbkiTicketStatusEntry;
 import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
@@ -15,10 +18,16 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.Year;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -191,6 +200,106 @@ public class FileSystemJournalRepository implements JournalRepository {
         }
 
         return new DocumentArchive(buffer.toByteArray(), documentBaseName + ".zip");
+    }
+
+    private static final Pattern DATE_SUFFIX = Pattern.compile(".*_(\\d{8})_(\\d{6})$");
+    private static final DateTimeFormatter DATE_SUFFIX_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+
+    @Override
+    public List<NbkiDocumentHistoryEntry> listDocuments(long fromMs, long toMs) {
+        if (!Files.exists(journalRoot)) return List.of();
+
+        List<NbkiDocumentHistoryEntry> entries = new ArrayList<>();
+        try (var years = Files.list(journalRoot)) {
+            for (Path yearDir : (Iterable<Path>) years::iterator) {
+                if (!Files.isDirectory(yearDir)) continue;
+                String year = yearDir.getFileName().toString();
+                try (var docs = Files.list(yearDir)) {
+                    for (Path docDir : (Iterable<Path>) docs::iterator) {
+                        if (!Files.isDirectory(docDir)) continue;
+                        String documentBaseName = docDir.getFileName().toString();
+                        String sentAt = deriveSentAt(documentBaseName, docDir);
+                        if (sentAt == null) continue;
+
+                        long sentAtMs;
+                        try {
+                            sentAtMs = Instant.parse(sentAt).toEpochMilli();
+                        } catch (Exception e) {
+                            continue;
+                        }
+                        if (sentAtMs < fromMs || sentAtMs > toMs) continue;
+
+                        DocumentSnapshot snapshot = getSnapshot(documentBaseName, year);
+                        entries.add(new NbkiDocumentHistoryEntry(documentBaseName, year, sentAt, deriveStatus(snapshot)));
+                    }
+                } catch (IOException ignored) {
+                    // недоступная папка года — пропускаем
+                }
+            }
+        } catch (IOException e) {
+            return List.of();
+        }
+
+        entries.sort((a, b) -> b.sentAt().compareTo(a.sentAt()));
+        return entries;
+    }
+
+    /**
+     * Сначала пробуем разобрать дату/время из самого имени документа ({@code ..._yyyyMMdd_HHmmss}
+     * — стандартный формат имени XML НБКИ), а если оно не совпадает с этим форматом — берём
+     * время изменения zip-файла как более грубую, но всё же осмысленную оценку.
+     */
+    private String deriveSentAt(String documentBaseName, Path dir) {
+        Matcher m = DATE_SUFFIX.matcher(documentBaseName);
+        if (m.matches()) {
+            try {
+                LocalDateTime ldt = LocalDateTime.parse(m.group(1) + m.group(2), DATE_SUFFIX_FORMAT);
+                return ldt.atZone(ZoneId.systemDefault()).toInstant().toString();
+            } catch (Exception ignored) {
+                // имя похоже на дату, но не распарсилось — падаем на mtime ниже
+            }
+        }
+        try {
+            Path zip = dir.resolve(documentBaseName + ".zip");
+            if (Files.exists(zip)) {
+                return Files.getLastModifiedTime(zip).toInstant().toString();
+            }
+        } catch (IOException ignored) {
+            // не критично — просто пропустим документ выше по стеку
+        }
+        return null;
+    }
+
+    /**
+     * Статус без живого фонового процесса — выводим по факту наличия файлов: нет тикета 1 —
+     * ждём его; тикет 1 с ошибкой — на этом всё (тикет 2 по правилам НБКИ не придёт); нет тикета
+     * 2 — ждём его; тикет 2 с ошибкой или оба тикета без ошибок — конечное состояние.
+     */
+    private NbkiDocumentStatus deriveStatus(DocumentSnapshot snapshot) {
+        NbkiTicketStatusEntry ticket1 = snapshot.ticket1().exists()
+                ? new NbkiTicketStatusEntry(snapshot.ticket1().acceptanceStatusOk(),
+                        snapshot.ticket1().errorCode(), snapshot.ticket1().errorMessage())
+                : null;
+        NbkiTicketStatusEntry ticket2 = snapshot.ticket2().exists()
+                ? new NbkiTicketStatusEntry(null, snapshot.ticket2().errorCode(), snapshot.ticket2().errorMessage())
+                : null;
+
+        String phase;
+        if (!snapshot.zipExists()) {
+            phase = "queued";
+        } else if (ticket1 == null) {
+            phase = "waiting_ticket1";
+        } else if (ticket1.errorCode() != null) {
+            phase = "ticket1_error";
+        } else if (ticket2 == null) {
+            phase = "waiting_ticket2";
+        } else if (ticket2.errorCode() != null) {
+            phase = "ticket2_error";
+        } else {
+            phase = "done";
+        }
+
+        return new NbkiDocumentStatus("manual", phase, ticket1, ticket2);
     }
 
     private void deleteRecursively(Path dir) throws IOException {

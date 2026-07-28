@@ -8,6 +8,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Divider,
   FormControl,
   InputLabel,
   List,
@@ -593,41 +594,50 @@ function ManualAfUploadSection({ onUploaded }) {
   };
 
   return (
-    <>
-      <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
+    <Card>
+      <CardContent>
+        <Typography variant="h6" gutterBottom>
+          Ручная отправка
+        </Typography>
 
-      <UploadSection
-        title="ТЕСТОВАЯ Отправка информации о мошеничестве"
-        uploadButtonLabel="Отправить"
-        uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
-        successMessage="Файл успешно отправлен"
-        selectedFile={selectedFile}
-        onFileSelect={handleFileSelect}
-        onUpload={handleUpload}
-        isUploading={uploadMutation.isPending}
-        lastUploadedFile={lastUploadedFile}
-        uploadSuccess={uploadSuccess}
-      />
+        <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-      <TicketsSection
-        ticketCount={ticketCount}
-        enabled={ticketsEnabled}
-        ticketStates={ticketStates}
-        submission={lastFileData?.submission}
-        ticketUrls={lastFileData?.ticketUrls}
-        pollIntervals={{
-          ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-          ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-        }}
-        onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-        onStopPolling={handleStopPolling}
-        onDownload={handleDownload}
-        ticketBaseUrls={config?.afTicketBaseUrls}
-        disabledHint="Сначала отправьте XML с информацией о мошенничестве"
-        downloadLabel="Скачать XML"
-        pollInfoExtra="Тикеты: .ZST.SIG → zstd -d → XML."
-      />
-    </>
+        <UploadSection
+          bare
+          uploadButtonLabel="Отправить"
+          uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
+          successMessage="Файл успешно отправлен"
+          selectedFile={selectedFile}
+          onFileSelect={handleFileSelect}
+          onUpload={handleUpload}
+          isUploading={uploadMutation.isPending}
+          lastUploadedFile={lastUploadedFile}
+          uploadSuccess={uploadSuccess}
+        />
+
+        <Divider sx={{ my: 3 }} />
+
+        <TicketsSection
+          bare
+          ticketCount={ticketCount}
+          enabled={ticketsEnabled}
+          ticketStates={ticketStates}
+          submission={lastFileData?.submission}
+          ticketUrls={lastFileData?.ticketUrls}
+          pollIntervals={{
+            ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+            ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+          }}
+          onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+          onStopPolling={handleStopPolling}
+          onDownload={handleDownload}
+          ticketBaseUrls={config?.afTicketBaseUrls}
+          disabledHint="Сначала отправьте XML с информацией о мошенничестве"
+          downloadLabel="Скачать XML"
+          pollInfoExtra="Тикеты: .ZST.SIG → zstd -d → XML."
+        />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -781,6 +791,8 @@ export default function AfHistoryPage() {
 
   return (
     <Stack spacing={3}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} alignItems="flex-start">
+      <Box sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -962,26 +974,9 @@ export default function AfHistoryPage() {
           )}
         </CardContent>
       </Card>
+      </Box>
 
-      {selected && (
-        <Card>
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Детали документа
-            </Typography>
-            <DocumentDetails
-              doc={selected}
-              downloading={downloadingKey === selectedKey}
-              cancelling={cancellingKey === selectedKey}
-              changingStatus={changingStatusKey === selectedKey}
-              onDownload={handleDownload}
-              onCancel={handleCancel}
-              onChangeStatus={handleChangeStatus}
-            />
-          </CardContent>
-        </Card>
-      )}
-
+      <Stack spacing={3} sx={{ width: { xs: '100%', md: '50%' }, minWidth: 0 }}>
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -1039,6 +1034,27 @@ export default function AfHistoryPage() {
           )}
         </CardContent>
       </Card>
+
+      {selected && (
+        <Card>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Детали документа
+            </Typography>
+            <DocumentDetails
+              doc={selected}
+              downloading={downloadingKey === selectedKey}
+              cancelling={cancellingKey === selectedKey}
+              changingStatus={changingStatusKey === selectedKey}
+              onDownload={handleDownload}
+              onCancel={handleCancel}
+              onChangeStatus={handleChangeStatus}
+            />
+          </CardContent>
+        </Card>
+      )}
+      </Stack>
+      </Stack>
 
       <ManualAfUploadSection onUploaded={fetchHistory} />
 
