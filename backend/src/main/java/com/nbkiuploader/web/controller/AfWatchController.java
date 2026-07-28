@@ -55,13 +55,18 @@ public class AfWatchController {
                 "message", "Отмена запрошена — обработка остановится в течение нескольких секунд"));
     }
 
-    /** Ручное принудительное завершение документа — тоже необратимо, тоже под паролем настроек НБКИ. */
-    @PostMapping("/api/af/watch/mark-done")
-    public ResponseEntity<Map<String, Object>> markDone(@RequestBody(required = false) Map<String, Object> requestBody) {
+    /** Ручная смена статуса документа — необратимо снимает его с автообработки, поэтому под паролем настроек НБКИ. */
+    @PostMapping("/api/af/watch/set-status")
+    public ResponseEntity<Map<String, Object>> setStatus(@RequestBody(required = false) Map<String, Object> requestBody) {
         String documentBaseName = requestBody == null
                 ? "" : String.valueOf(requestBody.getOrDefault("documentBaseName", "")).trim();
         if (documentBaseName.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите documentBaseName"));
+        }
+
+        String phase = requestBody.get("phase") == null ? "" : String.valueOf(requestBody.get("phase")).trim();
+        if (!AfWatchScheduler.MANUAL_PHASES.contains(phase)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Некорректный статус: " + phase));
         }
 
         String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
@@ -69,11 +74,11 @@ public class AfWatchController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
         }
 
-        AfCancelResult result = watchScheduler.markDone(documentBaseName);
+        AfCancelResult result = watchScheduler.setStatus(documentBaseName, phase);
         if (!result.success()) {
             return ResponseEntity.status(404).body(Map.of("success", false, "message", "Документ не найден в журнале"));
         }
 
-        return ResponseEntity.ok(Map.of("success", true, "message", "Документ помечен как завершённый"));
+        return ResponseEntity.ok(Map.of("success", true, "message", "Статус документа изменён"));
     }
 }

@@ -92,6 +92,20 @@ public class FetchAfTicketUseCase {
             ExtractResult extracted = extractTicketXml(chosen.result().data(), chosen.target().filename(), ticketNumber, resolvedDocumentBaseName);
             String ticketXml = new String(extracted.xmlBytes(), StandardCharsets.UTF_8);
 
+            // Площадки AF иногда отдают тикет не того документа, который запрашивали (перепутанный
+            // ответ между близкими по времени запросами) — сверяем DocInfo/outgoingDocNumber из
+            // самой квитанции с тем, что реально запрашивали, и не доверяем чужому ответу.
+            String embeddedDocNumber = TicketXmlAnalyzer.extractOutgoingDocNumber(ticketXml);
+            if (embeddedDocNumber != null && !embeddedDocNumber.equals(resolvedDocumentBaseName)) {
+                log.error("AF: получен чужой тикет — запрошен documentBaseName={}, а квитанция содержит "
+                                + "outgoingDocNumber={} (ticketNumber={}, url={}) — ответ игнорируется, документ "
+                                + "останется в очереди опроса до следующего круга",
+                        resolvedDocumentBaseName, embeddedDocNumber, ticketNumber, chosen.target().url());
+                return new AfTicketFetchOutcome(404, "Ticket mismatch (чужой документ)", true, false, null, null,
+                        null, null, null, resolvedDocumentBaseName, plan.targets(),
+                        chosen.target().url(), chosen.target().host(), attemptSummaries);
+            }
+
             // Ошибки разбираем для любого номера тикета (блок <Errors> одинаково устроен в
             // тикете 1 и 2) — решение "пропустить тикет 2" в AfWatchScheduler завязано только
             // на тикет 1, это отдельное бизнес-правило, а не ограничение разбора.
@@ -99,7 +113,10 @@ public class FetchAfTicketUseCase {
             Boolean acceptanceOk = TicketXmlAnalyzer.hasAcceptanceStatusOk(ticketXml);
 
             journalRepository.saveTicketFile(resolvedDocumentBaseName, ticketNumber, extracted.downloadFilename(), extracted.xmlBytes());
-            expressNotifier.notify(ExpressAlertMessages.ticketReceived(resolvedDocumentBaseName, ticketNumber, analysis));
+            expressNotifier.notify(
+                    ticketNumber == 1 ? ExpressNotifier.Stage.TICKET1 : ExpressNotifier.Stage.TICKET2,
+                    analysis.hasError(),
+                    ExpressAlertMessages.ticketReceived(resolvedDocumentBaseName, ticketNumber, analysis));
 
             if (persist == Persist.GLOBAL) {
                 submissionStateRepository.recordTicketDownload(ticketNumber, new TicketDownloadMeta(

@@ -269,8 +269,8 @@ export default function JournalSearchSection({ onDocumentActivated }) {
               )}
             </Stack>
 
-            <TicketXmlBlock ticketNumber={1} ticket={selected.tickets?.[1]} />
-            <TicketXmlBlock ticketNumber={2} ticket={selected.tickets?.[2]} />
+            <TicketXmlBlock ticketNumber={1} ticket={selected.ticket1} />
+            <TicketXmlBlock ticketNumber={2} ticket={selected.ticket2} />
           </Box>
         )}
       </CardContent>

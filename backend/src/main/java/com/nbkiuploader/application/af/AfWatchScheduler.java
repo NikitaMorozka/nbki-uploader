@@ -148,16 +148,28 @@ public class AfWatchScheduler {
         return AfCancelResult.ok();
     }
 
+    /** Статусы, которые оператор может выставить вручную через {@link #setStatus}. */
+    public static final Set<String> MANUAL_PHASES = Set.of(
+            "queued", "processing", "upload_failed", "upload_failed_permanent",
+            "waiting_ticket1", "ticket1_timeout", "ticket1_ok", "ticket1_error",
+            "waiting_ticket2", "ticket2_timeout", "ticket2_ok", "ticket2_error",
+            "done", "error", "cancelled");
+
     /**
-     * Ручное принудительное завершение — для случаев, когда оператор другим путём убедился,
-     * что AF документ на самом деле принял (например, дубликат/409, свежий возврат в share и
-     * т.п.), а автоматика по какой-то причине этого не отражает. Работает для любого документа
-     * из журнала, а не только для тех, что сейчас реально отслеживаются в памяти.
+     * Ручная смена статуса — для случаев, когда оператор другим путём убедился в реальном
+     * состоянии AF документа (например, дубликат/409, свежий возврат в share, реальная ошибка
+     * во втором тикете и т.п.), а автоматика по какой-то причине этого не отражает. Работает для
+     * любого документа из журнала, а не только для тех, что сейчас реально отслеживаются в
+     * памяти. Любая ручная установка статуса снимает документ с активного опроса/повтора —
+     * дальше автоматика его не трогает.
      */
-    public AfCancelResult markDone(String documentBaseName) {
+    public AfCancelResult setStatus(String documentBaseName, String phase) {
+        if (!MANUAL_PHASES.contains(phase)) {
+            throw new IllegalArgumentException("Неизвестный статус: " + phase);
+        }
         String year = String.valueOf(Year.now().getValue());
         if (!journalRepository.getSnapshot(documentBaseName, year).exists()) {
-            log.info("AF watch: ручное завершение {} — документ не найден в журнале", documentBaseName);
+            log.info("AF watch: ручная смена статуса {} — документ не найден в журнале", documentBaseName);
             return AfCancelResult.notActive();
         }
 
@@ -168,8 +180,8 @@ public class AfWatchScheduler {
         deleteFileAndEmptyParent(t1 != null ? t1.pendingCleanupPath() : null);
         deleteFileAndEmptyParent(t2 != null ? t2.pendingCleanupPath() : null);
 
-        journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.cleared("done", null));
-        log.info("AF watch: статус документа вручную помечен как завершённый: documentBaseName={}", documentBaseName);
+        journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.cleared(phase, null));
+        log.info("AF watch: статус документа вручную изменён: documentBaseName={}, phase={}", documentBaseName, phase);
         return AfCancelResult.ok();
     }
 
@@ -401,7 +413,8 @@ public class AfWatchScheduler {
                 // документа). Ретраить бессмысленно — сразу переходим к ожиданию тикета.
                 log.warn("AF send: AF уже получал этот файл раньше (HTTP 409) — не ретраим, "
                         + "переходим к ожиданию тикета: documentBaseName={}", documentBaseName);
-                expressNotifier.notify(ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
+                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, false,
+                        ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
                 return onUploadAccepted(documentBaseName, year, filename, xmlPath, result.outputFilename());
             }
 
@@ -468,7 +481,8 @@ public class AfWatchScheduler {
             log.error("AF send: не удалось сохранить XML для повторной отправки: documentBaseName={}", documentBaseName, e);
             journalRepository.writeStatus(documentBaseName, year, AfStatusPatch.phaseError("upload_failed", reason));
             watchStateStore.recordError(originalFilename, reason);
-            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, reason));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.uploadFailed(documentBaseName, reason));
             return;
         }
 
@@ -478,7 +492,8 @@ public class AfWatchScheduler {
             journalRepository.writeStatus(documentBaseName, year,
                     AfStatusPatch.retry("upload_failed_permanent", message, attempt, null));
             watchStateStore.recordError(originalFilename, message);
-            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, message));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.uploadFailed(documentBaseName, message));
             log.error("AF send: отправка окончательно не удалась, файл сохранён для ручной пересылки: " +
                     "documentBaseName={}, path={}", documentBaseName, retryXmlPath);
             return;
@@ -567,7 +582,8 @@ public class AfWatchScheduler {
                             + "из share НЕ пересылается (повтор гарантированно получит HTTP 409, а старые данные "
                             + "тикетов в журнале молча затёрлись бы новым неудачным статусом); перемещён в {}",
                     documentBaseName, target);
-            expressNotifier.notify(ExpressAlertMessages.duplicateDropIgnored(documentBaseName));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.duplicateDropIgnored(documentBaseName));
         } catch (IOException e) {
             log.error("AF send: не удалось отложить дубликат {} из share", documentBaseName, e);
         }
@@ -666,7 +682,9 @@ public class AfWatchScheduler {
             // удаляем: он остаётся доступен для ручного разбирательства.
             journalRepository.writeStatus(p.documentBaseName(), p.year(), AfStatusPatch.phaseError(phase, message));
             watchStateStore.recordError(p.originalFilename(), message);
-            expressNotifier.notify(ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
+            expressNotifier.notify(
+                    ticketNumber == 1 ? ExpressNotifier.Stage.TICKET1 : ExpressNotifier.Stage.TICKET2, true,
+                    ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
             log.warn("AF poll{}: {} : uploadedFilename={}, documentBaseName={}", ticketNumber, message, p.uploadedFilename(), p.documentBaseName());
         } else {
             log.info("AF poll{}: тикет ещё не готов: documentBaseName={}, ждёт уже {} мс из {} мс максимум",

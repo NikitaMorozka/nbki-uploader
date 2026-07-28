@@ -45,8 +45,11 @@ public class ExpressMessengerNotifier implements ExpressNotifier {
     }
 
     @Override
-    public void notify(String message) {
+    public void notify(Stage stage, boolean isError, String message) {
         if (!settings.expressAlertsEnabled()) {
+            return;
+        }
+        if (!settings.notificationLevel(stage).allows(isError)) {
             return;
         }
         executor.execute(() -> send(message));

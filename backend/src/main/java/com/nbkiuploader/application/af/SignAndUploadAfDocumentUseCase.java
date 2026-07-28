@@ -80,7 +80,7 @@ public class SignAndUploadAfDocumentUseCase {
                 }
             }
 
-            expressNotifier.notify(uploadResult.success()
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, !uploadResult.success(), uploadResult.success()
                     ? ExpressAlertMessages.uploadSuccess(documentBaseName)
                     : ExpressAlertMessages.uploadFailed(documentBaseName,
                             uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
@@ -89,7 +89,8 @@ public class SignAndUploadAfDocumentUseCase {
                     outputFilename, documentBaseName, originalName);
         } catch (Exception transformErr) {
             log.error("AF: ошибка подготовки файла", transformErr);
-            expressNotifier.notify(ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
+            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+                    ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
             return new Outcome(false, 0, "Transform Error", transformErr.getMessage(), null, documentBaseName, originalName);
         } finally {
             deleteQuietly(sigPath);

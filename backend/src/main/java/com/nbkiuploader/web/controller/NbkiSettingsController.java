@@ -2,6 +2,7 @@ package com.nbkiuploader.web.controller;
 
 import com.nbkiuploader.domain.model.NbkiOverridableSettings;
 import com.nbkiuploader.domain.model.NbkiSettingsPatch;
+import com.nbkiuploader.domain.model.NotificationLevel;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -106,8 +107,20 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("expressToken")),
                 stringOrNull(body.get("expressGroupChatId")),
                 stringOrNull(body.get("expressMentionUserHuid")),
-                stringOrNull(body.get("expressMentionUserName"))
+                stringOrNull(body.get("expressMentionUserName")),
+                notificationLevelOrNull(body.get("uploadNotifyLevel")),
+                notificationLevelOrNull(body.get("ticket1NotifyLevel")),
+                notificationLevelOrNull(body.get("ticket2NotifyLevel"))
         );
+    }
+
+    private NotificationLevel notificationLevelOrNull(Object value) {
+        if (value == null) return null;
+        try {
+            return NotificationLevel.valueOf(String.valueOf(value).trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private String stringOrNull(Object value) {

@@ -7,5 +7,8 @@ package com.nbkiuploader.domain.port;
  */
 public interface ExpressNotifier {
 
-    void notify(String message);
+    /** Этап пайплайна, к которому относится уведомление — управляет уровнем детализации из настроек. */
+    enum Stage { UPLOAD, TICKET1, TICKET2 }
+
+    void notify(Stage stage, boolean isError, String message);
 }

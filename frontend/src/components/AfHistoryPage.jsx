@@ -46,7 +46,7 @@ import {
   searchAfJournal,
   downloadAfJournal,
   cancelAfWatchJob,
-  markAfDocumentDone,
+  setAfDocumentStatus,
   parseApiError,
 } from '../api/client';
 import { downloadBase64File } from '../utils/download';
@@ -200,7 +200,7 @@ function TicketXmlBlock({ ticketNumber, ticket }) {
   );
 }
 
-function DocumentDetails({ doc, downloading, cancelling, markingDone, onDownload, onCancel, onMarkDone }) {
+function DocumentDetails({ doc, downloading, cancelling, changingStatus, onDownload, onCancel, onChangeStatus }) {
   if (!doc) return null;
   const status = doc.status;
 
@@ -231,18 +231,16 @@ function DocumentDetails({ doc, downloading, cancelling, markingDone, onDownload
             Отменить ожидание
           </Button>
         )}
-        {isErrorStatus(status) && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="success"
-            startIcon={markingDone ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}
-            onClick={() => onMarkDone(doc)}
-            disabled={markingDone}
-          >
-            Пометить завершённым
-          </Button>
-        )}
+        <Button
+          size="small"
+          variant="outlined"
+          color="success"
+          startIcon={changingStatus ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}
+          onClick={() => onChangeStatus(doc)}
+          disabled={changingStatus}
+        >
+          Изменить статус
+        </Button>
       </Stack>
 
       {status?.error && (
@@ -644,10 +642,11 @@ export default function AfHistoryPage() {
   const [downloadingKey, setDownloadingKey] = useState(null);
   const [cancellingKey, setCancellingKey] = useState(null);
   const [selected, setSelected] = useState(null);
-  const [actionDialog, setActionDialog] = useState(null); // { doc, action: 'cancel' | 'mark-done' }
+  const [actionDialog, setActionDialog] = useState(null); // { doc, action: 'cancel' | 'set-status' }
   const [actionDialogPending, setActionDialogPending] = useState(false);
   const [actionDialogError, setActionDialogError] = useState(null);
-  const [markingDoneKey, setMarkingDoneKey] = useState(null);
+  const [statusPhase, setStatusPhase] = useState('done');
+  const [changingStatusKey, setChangingStatusKey] = useState(null);
 
   const [query, setQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
@@ -716,9 +715,10 @@ export default function AfHistoryPage() {
     setActionDialog({ doc, action: 'cancel' });
   };
 
-  const handleMarkDone = (doc) => {
+  const handleChangeStatus = (doc) => {
     setActionDialogError(null);
-    setActionDialog({ doc, action: 'mark-done' });
+    setStatusPhase(doc?.status?.phase && STATUS_META[doc.status.phase] ? doc.status.phase : 'done');
+    setActionDialog({ doc, action: 'set-status' });
   };
 
   const handleConfirmAction = async (password) => {
@@ -731,7 +731,7 @@ export default function AfHistoryPage() {
       const data =
         action === 'cancel'
           ? await cancelAfWatchJob(doc.documentBaseName, password)
-          : await markAfDocumentDone(doc.documentBaseName, password);
+          : await setAfDocumentStatus(doc.documentBaseName, statusPhase, password);
       if (!data.success) {
         setActionDialogError(
           data.message || (action === 'cancel' ? 'Не удалось отменить обработку' : 'Не удалось изменить статус')
@@ -742,7 +742,7 @@ export default function AfHistoryPage() {
       if (action === 'cancel') {
         setCancellingKey(key);
       } else {
-        setMarkingDoneKey(key);
+        setChangingStatusKey(key);
       }
       // Изменение подхватывается фоновым циклом в течение ~1 сек — дадим ему время обновить статус
       await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -752,7 +752,7 @@ export default function AfHistoryPage() {
     } finally {
       setActionDialogPending(false);
       setCancellingKey(null);
-      setMarkingDoneKey(null);
+      setChangingStatusKey(null);
     }
   };
 
@@ -914,27 +914,25 @@ export default function AfHistoryPage() {
                                 Отменить
                               </Button>
                             )}
-                            {isErrorStatus(doc.status) && (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="success"
-                                startIcon={
-                                  markingDoneKey === key ? (
-                                    <CircularProgress size={16} color="inherit" />
-                                  ) : (
-                                    <CheckCircleIcon />
-                                  )
-                                }
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleMarkDone(doc);
-                                }}
-                                disabled={markingDoneKey === key}
-                              >
-                                Завершить
-                              </Button>
-                            )}
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="success"
+                              startIcon={
+                                changingStatusKey === key ? (
+                                  <CircularProgress size={16} color="inherit" />
+                                ) : (
+                                  <CheckCircleIcon />
+                                )
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleChangeStatus(doc);
+                              }}
+                              disabled={changingStatusKey === key}
+                            >
+                              Статус
+                            </Button>
                             <Button
                               size="small"
                               variant="outlined"
@@ -1033,10 +1031,10 @@ export default function AfHistoryPage() {
               doc={selected}
               downloading={downloadingKey === selectedKey}
               cancelling={cancellingKey === selectedKey}
-              markingDone={markingDoneKey === selectedKey}
+              changingStatus={changingStatusKey === selectedKey}
               onDownload={handleDownload}
               onCancel={handleCancel}
-              onMarkDone={handleMarkDone}
+              onChangeStatus={handleChangeStatus}
             />
           </CardContent>
         </Card>
@@ -1055,13 +1053,30 @@ export default function AfHistoryPage() {
         actionLabel={
           actionDialog?.action === 'cancel'
             ? `отменить обработку документа «${actionDialog?.doc?.documentBaseName ?? ''}»`
-            : `пометить документ «${actionDialog?.doc?.documentBaseName ?? ''}» завершённым`
+            : `изменить статус документа «${actionDialog?.doc?.documentBaseName ?? ''}»`
         }
         pending={actionDialogPending}
         error={actionDialogError}
         onConfirm={handleConfirmAction}
         onClose={() => setActionDialog(null)}
-      />
+      >
+        {actionDialog?.action === 'set-status' && (
+          <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+            <InputLabel>Новый статус</InputLabel>
+            <Select
+              value={statusPhase}
+              label="Новый статус"
+              onChange={(event) => setStatusPhase(event.target.value)}
+            >
+              {Object.entries(STATUS_META).map(([phase, meta]) => (
+                <MenuItem key={phase} value={phase}>
+                  {meta.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        )}
+      </PasswordDialog>
     </Stack>
   );
 }
