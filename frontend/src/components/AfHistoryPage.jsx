@@ -963,6 +963,25 @@ export default function AfHistoryPage() {
         </CardContent>
       </Card>
 
+      {selected && (
+        <Card>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Детали документа
+            </Typography>
+            <DocumentDetails
+              doc={selected}
+              downloading={downloadingKey === selectedKey}
+              cancelling={cancellingKey === selectedKey}
+              changingStatus={changingStatusKey === selectedKey}
+              onDownload={handleDownload}
+              onCancel={handleCancel}
+              onChangeStatus={handleChangeStatus}
+            />
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -1020,25 +1039,6 @@ export default function AfHistoryPage() {
           )}
         </CardContent>
       </Card>
-
-      {selected && (
-        <Card>
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Детали документа
-            </Typography>
-            <DocumentDetails
-              doc={selected}
-              downloading={downloadingKey === selectedKey}
-              cancelling={cancellingKey === selectedKey}
-              changingStatus={changingStatusKey === selectedKey}
-              onDownload={handleDownload}
-              onCancel={handleCancel}
-              onChangeStatus={handleChangeStatus}
-            />
-          </CardContent>
-        </Card>
-      )}
 
       <ManualAfUploadSection onUploaded={fetchHistory} />
 
