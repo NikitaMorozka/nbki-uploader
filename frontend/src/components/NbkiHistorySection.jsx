@@ -10,19 +10,14 @@ import {
   FormControl,
   InputLabel,
   MenuItem,
+  Paper,
   Select,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   TextField,
   Typography,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
-import { getNbkiHistory, downloadJournalFolder, parseApiError } from '../api/client';
+import { getNbkiHistory, searchJournal, downloadJournalFolder, parseApiError } from '../api/client';
 import { downloadBase64File } from '../utils/download';
 
 const periods = [
@@ -66,8 +61,61 @@ function StatusChip({ status }) {
   );
 }
 
+function TicketXmlBlock({ ticketNumber, ticket }) {
+  if (!ticket?.exists) {
+    return (
+      <Alert severity="info" sx={{ mt: 1 }}>
+        Тикет {ticketNumber} ещё не получен
+      </Alert>
+    );
+  }
+
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'white', mt: 1 }}>
+      <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 1 }}>
+        <Chip label={`Тикет ${ticketNumber}`} size="small" color="primary" />
+        {ticketNumber === 1 && ticket.acceptanceStatusOK && (
+          <Chip label="acceptanceStatusOK" size="small" color="success" variant="outlined" />
+        )}
+        {ticket.errorCode && (
+          <Chip label={`Ошибка: код ${ticket.errorCode}`} size="small" color="error" />
+        )}
+      </Stack>
+      {ticket.errorMessage && (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {ticket.errorMessage}
+        </Alert>
+      )}
+      {ticket.ticketXml ? (
+        <Box
+          component="pre"
+          sx={{
+            m: 0,
+            p: 1.5,
+            maxHeight: 280,
+            overflow: 'auto',
+            fontSize: '0.75rem',
+            bgcolor: 'grey.100',
+            borderRadius: 1,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+          }}
+        >
+          {ticket.ticketXml}
+        </Box>
+      ) : (
+        <Typography variant="body2" color="text.secondary">
+          XML в архиве не найден
+        </Typography>
+      )}
+    </Paper>
+  );
+}
+
 /** История отправки НБКИ за период — аналог "Истории отправки AF", но статус выведен из факта
- * наличия файлов в журнале (у обычной отправки НБКИ нет живого фонового процесса как у AF). */
+ * наличия файлов в журнале (у обычной отправки НБКИ нет живого фонового процесса как у AF).
+ * Список строк (а не широкая таблица), чтобы нормально помещаться в узкую колонку без
+ * горизонтальной прокрутки; клик по строке подтягивает детали (XML тикетов) снизу. */
 export default function NbkiHistorySection() {
   const [period, setPeriod] = useState('24h');
   const [useCustomRange, setUseCustomRange] = useState(false);
@@ -77,6 +125,11 @@ export default function NbkiHistorySection() {
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
   const [downloadingKey, setDownloadingKey] = useState(null);
+
+  const [selected, setSelected] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState(null);
 
   const fetchHistory = async () => {
     setLoading(true);
@@ -120,6 +173,24 @@ export default function NbkiHistorySection() {
     }
   };
 
+  const handleRowClick = async (doc) => {
+    const key = `${doc.year}-${doc.documentBaseName}`;
+    setSelectedKey(key);
+    setDetailsError(null);
+    setDetailsLoading(true);
+    try {
+      const data = await searchJournal(doc.documentBaseName);
+      const exact =
+        data.documents?.find((d) => d.documentBaseName === doc.documentBaseName) || data.documents?.[0] || null;
+      setSelected(exact);
+    } catch (err) {
+      setDetailsError(parseApiError(err));
+      setSelected(null);
+    } finally {
+      setDetailsLoading(false);
+    }
+  };
+
   return (
     <Card>
       <CardContent>
@@ -127,7 +198,7 @@ export default function NbkiHistorySection() {
           История отправки НБКИ
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Документы, отправленные за выбранный период.
+          Документы, отправленные за выбранный период. Клик по документу — детали и XML тикетов.
         </Typography>
 
         <Stack
@@ -201,45 +272,84 @@ export default function NbkiHistorySection() {
             Нет отправленных файлов за выбранный период.
           </Typography>
         ) : (
-          <TableContainer>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Документ</TableCell>
-                  <TableCell>Отправлен</TableCell>
-                  <TableCell>Статус</TableCell>
-                  <TableCell align="right">Действие</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {history.map((doc) => {
-                  const key = `${doc.year}-${doc.documentBaseName}`;
-                  return (
-                    <TableRow key={key} hover>
-                      <TableCell>{doc.documentBaseName}</TableCell>
-                      <TableCell>{doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}</TableCell>
-                      <TableCell>
-                        <StatusChip status={doc.status} />
-                      </TableCell>
-                      <TableCell align="right">
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          startIcon={
-                            downloadingKey === key ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />
-                          }
-                          onClick={() => handleDownload(doc)}
-                          disabled={downloadingKey === key}
-                        >
-                          ZIP
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
+          <Stack spacing={1}>
+            {history.map((doc) => {
+              const key = `${doc.year}-${doc.documentBaseName}`;
+              const isSelected = selectedKey === key;
+              return (
+                <Box
+                  key={key}
+                  onClick={() => handleRowClick(doc)}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1,
+                    border: '1px solid',
+                    borderColor: isSelected ? 'primary.main' : 'divider',
+                    bgcolor: isSelected ? 'action.selected' : 'transparent',
+                    cursor: 'pointer',
+                    '&:hover': { bgcolor: 'action.hover' },
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                        {doc.documentBaseName}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}
+                      </Typography>
+                    </Box>
+                    <StatusChip status={doc.status} />
+                  </Stack>
+                </Box>
+              );
+            })}
+          </Stack>
+        )}
+
+        {selectedKey && (
+          <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="subtitle1" gutterBottom>
+              Детали документа
+            </Typography>
+
+            {detailsLoading ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+                <CircularProgress size={24} />
+              </Box>
+            ) : detailsError ? (
+              <Alert severity="error">{detailsError.message}</Alert>
+            ) : selected ? (
+              <>
+                <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" sx={{ mb: 1 }}>
+                  <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                    {selected.documentBaseName}
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      downloadingKey === `${selected.year}-${selected.documentBaseName}` ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : (
+                        <DownloadIcon />
+                      )
+                    }
+                    onClick={() => handleDownload(selected)}
+                    disabled={downloadingKey === `${selected.year}-${selected.documentBaseName}`}
+                  >
+                    Скачать ZIP
+                  </Button>
+                </Stack>
+                <TicketXmlBlock ticketNumber={1} ticket={selected.ticket1} />
+                <TicketXmlBlock ticketNumber={2} ticket={selected.ticket2} />
+              </>
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                Документ не найден в журнале.
+              </Typography>
+            )}
+          </Box>
         )}
       </CardContent>
     </Card>
