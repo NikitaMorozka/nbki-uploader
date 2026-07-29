@@ -50,11 +50,9 @@ function StatTile({ icon, label, value, secondary, progress }) {
           <Typography variant="subtitle1" sx={{ lineHeight: 1.2 }}>
             {value}
           </Typography>
-          {secondary && (
-            <Typography variant="caption" color="text.secondary">
-              {secondary}
-            </Typography>
-          )}
+          <Typography variant="caption" color="text.secondary" sx={{ visibility: secondary ? 'visible' : 'hidden' }}>
+            {secondary || ' '}
+          </Typography>
         </Box>
       </Stack>
       {progress != null && (

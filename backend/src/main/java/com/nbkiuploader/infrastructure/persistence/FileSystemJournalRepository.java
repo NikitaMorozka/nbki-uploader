@@ -1,5 +1,6 @@
 package com.nbkiuploader.infrastructure.persistence;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nbkiuploader.domain.TicketXmlAnalyzer;
 import com.nbkiuploader.domain.exception.NotFoundException;
 import com.nbkiuploader.domain.model.DocumentArchive;
@@ -7,10 +8,13 @@ import com.nbkiuploader.domain.model.DocumentMatch;
 import com.nbkiuploader.domain.model.DocumentSnapshot;
 import com.nbkiuploader.domain.model.NbkiDocumentHistoryEntry;
 import com.nbkiuploader.domain.model.NbkiDocumentStatus;
+import com.nbkiuploader.domain.model.NbkiJournalStatus;
 import com.nbkiuploader.domain.model.NbkiTicketStatusEntry;
 import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.io.ByteArrayOutputStream;
@@ -39,12 +43,16 @@ import java.util.zip.ZipOutputStream;
 @Repository
 public class FileSystemJournalRepository implements JournalRepository {
 
+    private static final Logger log = LoggerFactory.getLogger(FileSystemJournalRepository.class);
+
     private static final List<String> UPLOAD_EXTENSIONS = List.of(".zip.enc", ".zip.p7m", ".zip.sig");
 
     private final Path journalRoot;
+    private final ObjectMapper objectMapper;
 
-    public FileSystemJournalRepository(AppProperties properties) {
+    public FileSystemJournalRepository(AppProperties properties, ObjectMapper objectMapper) {
         this.journalRoot = Path.of(properties.dataDir()).resolve("journal");
+        this.objectMapper = objectMapper;
     }
 
     private Path documentDir(String documentBaseName, String year) {
@@ -67,6 +75,33 @@ public class FileSystemJournalRepository implements JournalRepository {
     @Override
     public void saveZip(String documentBaseName, byte[] zipBytes) {
         writeFile(documentBaseName, documentBaseName + ".zip", zipBytes);
+        writeSentStatus(documentBaseName, String.valueOf(Year.now().getValue()));
+    }
+
+    /** Фиксирует реальный момент отправки — вызывается сразу после того, как zip сохранён в журнал. */
+    private void writeSentStatus(String documentBaseName, String year) {
+        try {
+            NbkiJournalStatus status = new NbkiJournalStatus(documentBaseName, Instant.now().toString());
+            objectMapper.writeValue(statusPath(documentBaseName, year).toFile(), status);
+        } catch (IOException e) {
+            log.warn("Не удалось записать status.json для документа {}: {}", documentBaseName, e.getMessage());
+        }
+    }
+
+    private Path statusPath(String documentBaseName, String year) {
+        return documentDir(documentBaseName, year).resolve("status.json");
+    }
+
+    /** {@code null}, если файла нет — старые папки журнала, созданные до появления status.json. */
+    private NbkiJournalStatus readStatus(String documentBaseName, String year) {
+        Path path = statusPath(documentBaseName, year);
+        if (!Files.exists(path)) return null;
+        try {
+            return objectMapper.readValue(path.toFile(), NbkiJournalStatus.class);
+        } catch (IOException e) {
+            log.warn("Не удалось прочитать status.json для документа {}: {}", documentBaseName, e.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -218,7 +253,7 @@ public class FileSystemJournalRepository implements JournalRepository {
                     for (Path docDir : (Iterable<Path>) docs::iterator) {
                         if (!Files.isDirectory(docDir)) continue;
                         String documentBaseName = docDir.getFileName().toString();
-                        String sentAt = deriveSentAt(documentBaseName, docDir);
+                        String sentAt = deriveSentAt(documentBaseName, year, docDir);
                         if (sentAt == null) continue;
 
                         long sentAtMs;
@@ -240,32 +275,39 @@ public class FileSystemJournalRepository implements JournalRepository {
             return List.of();
         }
 
-        entries.sort((a, b) -> b.sentAt().compareTo(a.sentAt()));
+        entries.sort(Comparator.comparing(NbkiDocumentHistoryEntry::sentAt).reversed()
+                .thenComparing(NbkiDocumentHistoryEntry::documentBaseName));
         return entries;
     }
 
     /**
-     * Сначала пробуем разобрать дату/время из самого имени документа ({@code ..._yyyyMMdd_HHmmss}
-     * — стандартный формат имени XML НБКИ), а если оно не совпадает с этим форматом — берём
-     * время изменения zip-файла как более грубую, но всё же осмысленную оценку.
+     * Реальное время отправки — сначала status.json (пишется в момент фактической отправки,
+     * см. {@link #writeSentStatus}), затем mtime zip-файла как более грубая, но всё же реальная
+     * оценка, и только для старых папок журнала без status.json — дата, зашитая в имя документа
+     * ({@code ..._yyyyMMdd_HHmmss}), которая отражает момент подготовки XML, а не отправки.
      */
-    private String deriveSentAt(String documentBaseName, Path dir) {
-        Matcher m = DATE_SUFFIX.matcher(documentBaseName);
-        if (m.matches()) {
-            try {
-                LocalDateTime ldt = LocalDateTime.parse(m.group(1) + m.group(2), DATE_SUFFIX_FORMAT);
-                return ldt.atZone(ZoneId.systemDefault()).toInstant().toString();
-            } catch (Exception ignored) {
-                // имя похоже на дату, но не распарсилось — падаем на mtime ниже
-            }
+    private String deriveSentAt(String documentBaseName, String year, Path dir) {
+        NbkiJournalStatus status = readStatus(documentBaseName, year);
+        if (status != null && status.uploadedAt() != null) {
+            return status.uploadedAt();
         }
+
         try {
             Path zip = dir.resolve(documentBaseName + ".zip");
             if (Files.exists(zip)) {
                 return Files.getLastModifiedTime(zip).toInstant().toString();
             }
         } catch (IOException ignored) {
-            // не критично — просто пропустим документ выше по стеку
+            // не критично — попробуем дату из имени ниже
+        }
+        Matcher m = DATE_SUFFIX.matcher(documentBaseName);
+        if (m.matches()) {
+            try {
+                LocalDateTime ldt = LocalDateTime.parse(m.group(1) + m.group(2), DATE_SUFFIX_FORMAT);
+                return ldt.atZone(ZoneId.systemDefault()).toInstant().toString();
+            } catch (Exception ignored) {
+                // имя похоже на дату, но не распарсилось
+            }
         }
         return null;
     }
