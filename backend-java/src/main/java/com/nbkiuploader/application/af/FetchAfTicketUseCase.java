@@ -16,6 +16,7 @@ import com.nbkiuploader.domain.port.af.AfSubmissionStateRepository;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.domain.port.af.ZstdCompressor;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -46,25 +47,28 @@ public class FetchAfTicketUseCase {
     private final AfJournalRepository journalRepository;
     private final AfSubmissionStateRepository submissionStateRepository;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
     private final ExpressNotifier expressNotifier;
     private final Executor executor;
 
     public FetchAfTicketUseCase(AfTransport transport, AfSigner afSigner, ZstdCompressor compressor,
                                  AfJournalRepository journalRepository, AfSubmissionStateRepository submissionStateRepository,
-                                 AppProperties properties, ExpressNotifier expressNotifier, Executor nbkiTaskExecutor) {
+                                 AppProperties properties, NbkiRuntimeSettings settings, ExpressNotifier expressNotifier,
+                                 Executor nbkiTaskExecutor) {
         this.transport = transport;
         this.afSigner = afSigner;
         this.compressor = compressor;
         this.journalRepository = journalRepository;
         this.submissionStateRepository = submissionStateRepository;
         this.properties = properties;
+        this.settings = settings;
         this.expressNotifier = expressNotifier;
         this.executor = nbkiTaskExecutor;
     }
 
     public AfTicketFetchOutcome fetch(String uploadedFilename, int ticketNumber, String documentBaseName, Persist persist) {
         AfTicketPollPlan plan = AfFilenameBuilder.buildAfTicketPollTargets(
-                properties.af().ticketBaseUrls(), uploadedFilename, ticketNumber);
+                settings.afTicketBaseUrls(), uploadedFilename, ticketNumber);
 
         log.info("AF: запрос тикета: ticketNumber={}, uploadedFilename={}, targets={}",
                 ticketNumber, uploadedFilename, plan.targets().size());

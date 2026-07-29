@@ -153,13 +153,8 @@ public class NbkiSettingsController {
 
     @SuppressWarnings("unchecked")
     private NbkiSettingsPatch patchFrom(Map<String, Object> body) {
-        List<String> ticketBaseUrls = null;
-        Object rawTicketBaseUrls = body.get("nbkiTicketBaseUrls");
-        if (rawTicketBaseUrls instanceof List<?> list) {
-            ticketBaseUrls = list.stream().map(String::valueOf).toList();
-        } else if (rawTicketBaseUrls instanceof String str && !str.isBlank()) {
-            ticketBaseUrls = List.of(str.split(","));
-        }
+        List<String> ticketBaseUrls = parseUrlList(body.get("nbkiTicketBaseUrls"));
+        List<String> afTicketBaseUrls = parseUrlList(body.get("afTicketBaseUrls"));
 
         return new NbkiSettingsPatch(
                 stringOrNull(body.get("signCert")),
@@ -171,6 +166,9 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("nbkiUploadPathnm")),
                 ticketBaseUrls,
                 stringOrNull(body.get("nbkiOutPath")),
+                stringOrNull(body.get("afBaseUrl")),
+                stringOrNull(body.get("afUploadPath")),
+                afTicketBaseUrls,
                 booleanOrNull(body.get("expressAlertsEnabled")),
                 stringOrNull(body.get("expressUrl")),
                 stringOrNull(body.get("expressToken")),
@@ -207,6 +205,16 @@ public class NbkiSettingsController {
 
     private String stringOrNull(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    private List<String> parseUrlList(Object value) {
+        if (value instanceof List<?> list) {
+            return list.stream().map(String::valueOf).toList();
+        }
+        if (value instanceof String str && !str.isBlank()) {
+            return List.of(str.split(","));
+        }
+        return null;
     }
 
     private Boolean booleanOrNull(Object value) {
