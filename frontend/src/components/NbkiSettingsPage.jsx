@@ -29,6 +29,7 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import ArticleIcon from '@mui/icons-material/Article';
 import DownloadIcon from '@mui/icons-material/Download';
 import PasswordDialog from './PasswordDialog';
+import SystemStatusSection from './SystemStatusSection';
 import {
   getNbkiSettings,
   updateNbkiSettings,
@@ -61,16 +62,18 @@ const EMPTY_FORM = {
   nbkiUploadPathnm: '',
   nbkiTicketBaseUrls: '',
   nbkiOutPath: '',
-  afWatchMaxConcurrentJobs: '',
   expressAlertsEnabled: false,
   expressUrl: '',
   expressToken: '',
   expressGroupChatId: '',
   expressMentionUserHuid: '',
   expressMentionUserName: '',
-  uploadNotifyLevel: 'ALL',
-  ticket1NotifyLevel: 'ALL',
-  ticket2NotifyLevel: 'ALL',
+  nbkiUploadNotifyLevel: 'ALL',
+  nbkiTicket1NotifyLevel: 'ALL',
+  nbkiTicket2NotifyLevel: 'ALL',
+  afUploadNotifyLevel: 'ALL',
+  afTicket1NotifyLevel: 'ALL',
+  afTicket2NotifyLevel: 'ALL',
   logLevel: 'INFO',
 };
 
@@ -85,16 +88,18 @@ function settingsToForm(settings) {
     nbkiUploadPathnm: settings.nbkiUploadPathnm || '',
     nbkiTicketBaseUrls: (settings.nbkiTicketBaseUrls || []).join(', '),
     nbkiOutPath: settings.nbkiOutPath || '',
-    afWatchMaxConcurrentJobs: settings.afWatchMaxConcurrentJobs ?? '',
     expressAlertsEnabled: settings.expressAlertsEnabled || false,
     expressUrl: settings.expressUrl || '',
     expressToken: settings.expressToken || '',
     expressGroupChatId: settings.expressGroupChatId || '',
     expressMentionUserHuid: settings.expressMentionUserHuid || '',
     expressMentionUserName: settings.expressMentionUserName || '',
-    uploadNotifyLevel: settings.uploadNotifyLevel || 'ALL',
-    ticket1NotifyLevel: settings.ticket1NotifyLevel || 'ALL',
-    ticket2NotifyLevel: settings.ticket2NotifyLevel || 'ALL',
+    nbkiUploadNotifyLevel: settings.nbkiUploadNotifyLevel || 'ALL',
+    nbkiTicket1NotifyLevel: settings.nbkiTicket1NotifyLevel || 'ALL',
+    nbkiTicket2NotifyLevel: settings.nbkiTicket2NotifyLevel || 'ALL',
+    afUploadNotifyLevel: settings.afUploadNotifyLevel || 'ALL',
+    afTicket1NotifyLevel: settings.afTicket1NotifyLevel || 'ALL',
+    afTicket2NotifyLevel: settings.afTicket2NotifyLevel || 'ALL',
     logLevel: settings.logLevel || 'INFO',
   };
 }
@@ -277,6 +282,8 @@ export default function NbkiSettingsPage() {
         <Alert severity="error">{parseApiError(loadError).message}</Alert>
       )}
 
+      <SystemStatusSection />
+
       <Card>
         <CardContent>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
@@ -384,24 +391,6 @@ export default function NbkiSettingsPage() {
           <Divider sx={{ mb: 3 }} />
 
           <Typography variant="subtitle2" gutterBottom>
-            Производительность AF
-          </Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 1 }}>
-            <TextField
-              size="small"
-              type="number"
-              label="AF_WATCH_MAX_CONCURRENT_JOBS"
-              value={form.afWatchMaxConcurrentJobs}
-              onChange={handleTextField('afWatchMaxConcurrentJobs')}
-              helperText="Сколько документов AF отправляются параллельно (1-50). Реальное узкое место — cryptcp/zstd, не количество документов в очереди."
-              slotProps={{ htmlInput: { min: 1, max: 50 } }}
-              sx={{ maxWidth: { sm: 320 } }}
-            />
-          </Stack>
-
-          <Divider sx={{ mb: 3, mt: 2 }} />
-
-          <Typography variant="subtitle2" gutterBottom>
             Логирование
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 1 }}>
@@ -463,16 +452,21 @@ export default function NbkiSettingsPage() {
           />
 
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Детализация по этапам — для каждого этапа отдельно: слать все события, только ошибки
-            или ничего не слать. Не связано с секретами Express выше и меняется без пароля-раскрытия.
+            Детализация по этапам — раздельно для страницы «Отправка НБКИ» и страницы «История AF»:
+            для каждого этапа отдельно слать все события, только ошибки или ничего не слать.
+            Не связано с секретами Express выше и меняется без пароля-раскрытия.
           </Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            Страница «Отправка НБКИ»
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
             <FormControl size="small" fullWidth>
               <InputLabel>Отправка файла</InputLabel>
               <Select
                 label="Отправка файла"
-                value={form.uploadNotifyLevel}
-                onChange={(event) => handleField('uploadNotifyLevel')(event.target.value)}
+                value={form.nbkiUploadNotifyLevel}
+                onChange={(event) => handleField('nbkiUploadNotifyLevel')(event.target.value)}
               >
                 {NOTIFY_LEVEL_OPTIONS.map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
@@ -483,8 +477,8 @@ export default function NbkiSettingsPage() {
               <InputLabel>Проверка тикета 1</InputLabel>
               <Select
                 label="Проверка тикета 1"
-                value={form.ticket1NotifyLevel}
-                onChange={(event) => handleField('ticket1NotifyLevel')(event.target.value)}
+                value={form.nbkiTicket1NotifyLevel}
+                onChange={(event) => handleField('nbkiTicket1NotifyLevel')(event.target.value)}
               >
                 {NOTIFY_LEVEL_OPTIONS.map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
@@ -495,8 +489,50 @@ export default function NbkiSettingsPage() {
               <InputLabel>Проверка тикета 2</InputLabel>
               <Select
                 label="Проверка тикета 2"
-                value={form.ticket2NotifyLevel}
-                onChange={(event) => handleField('ticket2NotifyLevel')(event.target.value)}
+                value={form.nbkiTicket2NotifyLevel}
+                onChange={(event) => handleField('nbkiTicket2NotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+            Страница «История AF»
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Отправка файла</InputLabel>
+              <Select
+                label="Отправка файла"
+                value={form.afUploadNotifyLevel}
+                onChange={(event) => handleField('afUploadNotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Проверка тикета 1</InputLabel>
+              <Select
+                label="Проверка тикета 1"
+                value={form.afTicket1NotifyLevel}
+                onChange={(event) => handleField('afTicket1NotifyLevel')(event.target.value)}
+              >
+                {NOTIFY_LEVEL_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Проверка тикета 2</InputLabel>
+              <Select
+                label="Проверка тикета 2"
+                value={form.afTicket2NotifyLevel}
+                onChange={(event) => handleField('afTicket2NotifyLevel')(event.target.value)}
               >
                 {NOTIFY_LEVEL_OPTIONS.map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>

@@ -49,9 +49,6 @@ public class NbkiRuntimeSettings {
         applyLogLevel(current.logLevel());
     }
 
-    private static final int MIN_AF_WATCH_CONCURRENT_JOBS = 1;
-    private static final int MAX_AF_WATCH_CONCURRENT_JOBS = 50;
-
     /** Значение, которое отдаётся вместо секретных полей Express на обычном GET настроек. */
     public static final String MASKED_VALUE = "••••••••";
 
@@ -60,9 +57,9 @@ public class NbkiRuntimeSettings {
                 properties.signCert(), properties.encryptCert(), properties.decryptThumbprint(),
                 properties.curlCprocspCert(), properties.baseUrl(), properties.uploadPath(),
                 properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath(),
-                properties.af().watchMaxConcurrentJobs(),
                 properties.express().alertsEnabled(), properties.express().url(), properties.express().token(),
                 properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName(),
+                NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL,
                 NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL, AppLogLevel.INFO);
     }
 
@@ -92,16 +89,18 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.uploadPathnm(), base.uploadPathnm()),
                 saved.ticketBaseUrls() != null && !saved.ticketBaseUrls().isEmpty() ? saved.ticketBaseUrls() : base.ticketBaseUrls(),
                 nonBlankOr(saved.outPath(), base.outPath()),
-                saved.afWatchMaxConcurrentJobs() > 0 ? saved.afWatchMaxConcurrentJobs() : base.afWatchMaxConcurrentJobs(),
                 saved.expressAlertsEnabled(),
                 nonBlankOr(saved.expressUrl(), base.expressUrl()),
                 nonBlankOr(saved.expressToken(), base.expressToken()),
                 nonBlankOr(saved.expressGroupChatId(), base.expressGroupChatId()),
                 nonBlankOr(saved.expressMentionUserHuid(), base.expressMentionUserHuid()),
                 nonBlankOr(saved.expressMentionUserName(), base.expressMentionUserName()),
-                saved.uploadNotifyLevel() != null ? saved.uploadNotifyLevel() : base.uploadNotifyLevel(),
-                saved.ticket1NotifyLevel() != null ? saved.ticket1NotifyLevel() : base.ticket1NotifyLevel(),
-                saved.ticket2NotifyLevel() != null ? saved.ticket2NotifyLevel() : base.ticket2NotifyLevel(),
+                saved.nbkiUploadNotifyLevel() != null ? saved.nbkiUploadNotifyLevel() : base.nbkiUploadNotifyLevel(),
+                saved.nbkiTicket1NotifyLevel() != null ? saved.nbkiTicket1NotifyLevel() : base.nbkiTicket1NotifyLevel(),
+                saved.nbkiTicket2NotifyLevel() != null ? saved.nbkiTicket2NotifyLevel() : base.nbkiTicket2NotifyLevel(),
+                saved.afUploadNotifyLevel() != null ? saved.afUploadNotifyLevel() : base.afUploadNotifyLevel(),
+                saved.afTicket1NotifyLevel() != null ? saved.afTicket1NotifyLevel() : base.afTicket1NotifyLevel(),
+                saved.afTicket2NotifyLevel() != null ? saved.afTicket2NotifyLevel() : base.afTicket2NotifyLevel(),
                 saved.logLevel() != null ? saved.logLevel() : base.logLevel()
         );
     }
@@ -147,11 +146,6 @@ public class NbkiRuntimeSettings {
         return current.outPath();
     }
 
-    /** Сколько документов AF отправляются параллельно (лимит внешних процессов cryptcp/zstd). */
-    public int afWatchMaxConcurrentJobs() {
-        return current.afWatchMaxConcurrentJobs();
-    }
-
     public boolean expressAlertsEnabled() {
         return current.expressAlertsEnabled();
     }
@@ -178,9 +172,12 @@ public class NbkiRuntimeSettings {
 
     public NotificationLevel notificationLevel(ExpressNotifier.Stage stage) {
         return switch (stage) {
-            case UPLOAD -> current.uploadNotifyLevel();
-            case TICKET1 -> current.ticket1NotifyLevel();
-            case TICKET2 -> current.ticket2NotifyLevel();
+            case NBKI_UPLOAD -> current.nbkiUploadNotifyLevel();
+            case NBKI_TICKET1 -> current.nbkiTicket1NotifyLevel();
+            case NBKI_TICKET2 -> current.nbkiTicket2NotifyLevel();
+            case AF_UPLOAD -> current.afUploadNotifyLevel();
+            case AF_TICKET1 -> current.afTicket1NotifyLevel();
+            case AF_TICKET2 -> current.afTicket2NotifyLevel();
         };
     }
 
@@ -212,10 +209,11 @@ public class NbkiRuntimeSettings {
         return new NbkiOverridableSettings(
                 s.signCert(), s.encryptCert(), s.decryptThumbprint(), s.curlCprocspCert(),
                 s.baseUrl(), s.uploadPath(), s.uploadPathnm(), s.ticketBaseUrls(), s.outPath(),
-                s.afWatchMaxConcurrentJobs(), s.expressAlertsEnabled(),
+                s.expressAlertsEnabled(),
                 maskIfSet(s.expressUrl()), maskIfSet(s.expressToken()), maskIfSet(s.expressGroupChatId()),
                 maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName()),
-                s.uploadNotifyLevel(), s.ticket1NotifyLevel(), s.ticket2NotifyLevel(), s.logLevel()
+                s.nbkiUploadNotifyLevel(), s.nbkiTicket1NotifyLevel(), s.nbkiTicket2NotifyLevel(),
+                s.afUploadNotifyLevel(), s.afTicket1NotifyLevel(), s.afTicket2NotifyLevel(), s.logLevel()
         );
     }
 
@@ -243,16 +241,18 @@ public class NbkiRuntimeSettings {
                 trimmedOrCurrent(patch.uploadPathnm(), current.uploadPathnm(), false),
                 nonEmptyListOrCurrent(patch.ticketBaseUrls(), current.ticketBaseUrls()),
                 trimmedOrCurrent(patch.outPath(), current.outPath(), false),
-                clampConcurrentJobsOrCurrent(patch.afWatchMaxConcurrentJobs(), current.afWatchMaxConcurrentJobs()),
                 patch.expressAlertsEnabled() != null ? patch.expressAlertsEnabled() : current.expressAlertsEnabled(),
                 secretOrCurrent(patch.expressUrl(), current.expressUrl()),
                 secretOrCurrent(patch.expressToken(), current.expressToken()),
                 secretOrCurrent(patch.expressGroupChatId(), current.expressGroupChatId()),
                 secretOrCurrent(patch.expressMentionUserHuid(), current.expressMentionUserHuid()),
                 secretOrCurrent(patch.expressMentionUserName(), current.expressMentionUserName()),
-                patch.uploadNotifyLevel() != null ? patch.uploadNotifyLevel() : current.uploadNotifyLevel(),
-                patch.ticket1NotifyLevel() != null ? patch.ticket1NotifyLevel() : current.ticket1NotifyLevel(),
-                patch.ticket2NotifyLevel() != null ? patch.ticket2NotifyLevel() : current.ticket2NotifyLevel(),
+                patch.nbkiUploadNotifyLevel() != null ? patch.nbkiUploadNotifyLevel() : current.nbkiUploadNotifyLevel(),
+                patch.nbkiTicket1NotifyLevel() != null ? patch.nbkiTicket1NotifyLevel() : current.nbkiTicket1NotifyLevel(),
+                patch.nbkiTicket2NotifyLevel() != null ? patch.nbkiTicket2NotifyLevel() : current.nbkiTicket2NotifyLevel(),
+                patch.afUploadNotifyLevel() != null ? patch.afUploadNotifyLevel() : current.afUploadNotifyLevel(),
+                patch.afTicket1NotifyLevel() != null ? patch.afTicket1NotifyLevel() : current.afTicket1NotifyLevel(),
+                patch.afTicket2NotifyLevel() != null ? patch.afTicket2NotifyLevel() : current.afTicket2NotifyLevel(),
                 patch.logLevel() != null ? patch.logLevel() : current.logLevel()
         );
         persist();
@@ -301,11 +301,6 @@ public class NbkiRuntimeSettings {
             return currentValue;
         }
         return value.trim();
-    }
-
-    private int clampConcurrentJobsOrCurrent(Integer value, int currentValue) {
-        if (value == null) return currentValue;
-        return Math.max(MIN_AF_WATCH_CONCURRENT_JOBS, Math.min(MAX_AF_WATCH_CONCURRENT_JOBS, value));
     }
 
     private String normalizeThumbprint(String value, String fallback) {

@@ -59,8 +59,6 @@ public record AppProperties(
 
             String watchDir,
             long watchIntervalMs,
-            // Больше не читается — отправка теперь строго последовательная, см. sendIntervalMs.
-            int watchMaxConcurrentJobs,
             long watchStableDelayMs,
 
             /** Пауза между последовательными отправками (один документ за раз — не параллельно). */

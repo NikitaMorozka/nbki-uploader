@@ -85,7 +85,7 @@ public class SignAndUploadAfDocumentUseCase {
             // (AfWatchScheduler/UploadAfDocumentUseCase) — они сами шлют подходящее сообщение,
             // не дублируя тут ложное "ошибка отправки" с сырым телом ответа.
             if (uploadResult.status() != 409) {
-                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, !uploadResult.success(), uploadResult.success()
+                expressNotifier.notify(ExpressNotifier.Stage.AF_UPLOAD, !uploadResult.success(), uploadResult.success()
                         ? ExpressAlertMessages.uploadSuccess(documentBaseName)
                         : ExpressAlertMessages.uploadFailed(documentBaseName,
                                 uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
@@ -95,7 +95,7 @@ public class SignAndUploadAfDocumentUseCase {
                     outputFilename, documentBaseName, originalName);
         } catch (Exception transformErr) {
             log.error("AF: ошибка подготовки файла", transformErr);
-            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+            expressNotifier.notify(ExpressNotifier.Stage.AF_UPLOAD, true,
                     ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
             return new Outcome(false, 0, "Transform Error", transformErr.getMessage(), null, documentBaseName, originalName);
         } finally {

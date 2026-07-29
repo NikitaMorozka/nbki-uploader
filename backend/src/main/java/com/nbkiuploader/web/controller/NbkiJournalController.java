@@ -181,6 +181,38 @@ public class NbkiJournalController {
         return ResponseEntity.ok(body);
     }
 
+    /** Сделать документ "текущим" для кнопок запроса тикетов, без немедленного обращения к серверу НБКИ. */
+    @PostMapping("/api/journal/activate")
+    public ResponseEntity<Map<String, Object>> activate(@RequestBody Map<String, Object> requestBody) {
+        String documentBaseName = String.valueOf(requestBody.getOrDefault("documentBaseName", "")).trim();
+        if (documentBaseName.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите номер/имя документа"));
+        }
+
+        List<DocumentMatch> matches = journalRepository.findDocuments(documentBaseName).stream()
+                .filter(m -> m.documentBaseName().equals(documentBaseName))
+                .toList();
+        if (matches.isEmpty()) {
+            log.warn("Журнал НБКИ: активация документа — не найден: documentBaseName={}", documentBaseName);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "success", false, "message", "Документ «" + documentBaseName + "» не найден в журнале"));
+        }
+        DocumentMatch match = matches.get(0);
+        DocumentSnapshot snapshot = journalRepository.getSnapshot(documentBaseName, match.year());
+        String uploadedFilename = snapshot.uploadedFilename();
+        lastUploadedFileStore.saveLastUploadedFile(uploadedFilename);
+        submissionStateRepository.activateDocument(documentBaseName, uploadedFilename);
+        submissionStateRepository.resetTickets();
+        log.info("Журнал НБКИ: активирован документ: documentBaseName={}, uploadedFilename={}", documentBaseName, uploadedFilename);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("documentBaseName", documentBaseName);
+        body.put("year", match.year());
+        body.put("uploadedFilename", uploadedFilename);
+        return ResponseEntity.ok(body);
+    }
+
     @GetMapping("/api/journal/download")
     public ResponseEntity<Map<String, Object>> download(@RequestParam("documentBaseName") String documentBaseName,
                                                           @RequestParam("year") String year) {

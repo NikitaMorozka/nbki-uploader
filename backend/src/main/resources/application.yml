@@ -53,12 +53,11 @@ nbki:
   af:
     data-dir: ${AF_DATA_DIR:/opt/data-nbki/data-af}
     last-uploaded-file-name: ${AF_LAST_UPLOADED_FILE:af-last-uploaded-file.txt}
-    base-url: ${AF_BASE_URL:https://file-hub.nbki.ru}
+    base-url: ${AF_BASE_URL:https://reports.test-alfa.nbki.ru}
     upload-path: ${AF_UPLOAD_PATH:/af/v1/file}
-    ticket-base-urls: ${AF_TICKET_BASE_URLS:https://file-hub.nbki.ru}
+    ticket-base-urls: ${AF_TICKET_BASE_URLS:https://reports.test-alfa.nbki.ru}
     watch-dir: ${AF_WATCH_DIR:/opt/data-nbki/share}
     watch-interval-ms: ${AF_WATCH_INTERVAL_MS:60000}
-    watch-max-concurrent-jobs: ${AF_WATCH_MAX_CONCURRENT_JOBS:3}
     watch-stable-delay-ms: ${AF_WATCH_STABLE_DELAY_MS:5000}
     send-interval-ms: ${AF_SEND_INTERVAL_MS:10000}
     poll-step-ms: ${AF_TICKET_POLL_STEP_MS:3000}

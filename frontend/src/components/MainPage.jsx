@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Box, Snackbar, Alert } from '@mui/material';
+import { Box, Snackbar, Alert, Card, CardContent, Divider, Stack, TextField, Button, CircularProgress, Typography } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
 import UploadSection from './UploadSection';
 import JournalSearchSection from './JournalSearchSection';
 import NbkiHistorySection from './NbkiHistorySection';
@@ -14,6 +15,7 @@ import {
   getLastFile,
   getConfig,
   searchJournal,
+  activateNbkiDocument,
   parseApiError,
 } from '../api/client';
 import { downloadBase64File } from '../utils/download';
@@ -59,6 +61,10 @@ export default function MainPage({ active = true }) {
   const [nbkiSelectedDoc, setNbkiSelectedDoc] = useState(null);
   const [nbkiDetailsLoading, setNbkiDetailsLoading] = useState(false);
   const [nbkiDetailsError, setNbkiDetailsError] = useState(null);
+
+  const [docQuery, setDocQuery] = useState('');
+  const [docChecking, setDocChecking] = useState(false);
+  const [docCheckError, setDocCheckError] = useState(null);
 
   const { data: config } = useQuery({
     queryKey: ['config'],
@@ -334,6 +340,27 @@ export default function MainPage({ active = true }) {
     uploadMutation.mutate(selectedFile);
   };
 
+  const handleActivateDocument = async () => {
+    const q = docQuery.trim();
+    if (!q) return;
+
+    setDocChecking(true);
+    setDocCheckError(null);
+    try {
+      const data = await activateNbkiDocument(q);
+      if (!data.success) {
+        setDocCheckError(data.message || 'Документ не найден');
+        return;
+      }
+      setTicketStates({});
+      queryClient.invalidateQueries({ queryKey: ['last-file'] });
+    } catch (err) {
+      setDocCheckError(parseApiError(err).message);
+    } finally {
+      setDocChecking(false);
+    }
+  };
+
   const handleSelectNbkiHistoryDoc = async (doc) => {
     const key = `${doc.year}-${doc.documentBaseName}`;
     setNbkiSelectedKey(key);
@@ -400,31 +427,80 @@ export default function MainPage({ active = true }) {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-        <UploadSection
-          title="ТЕСТОВАЯ ОТПРАВКА НБКИ"
-          selectedFile={selectedFile}
-          onFileSelect={handleFileSelect}
-          onUpload={handleUpload}
-          isUploading={uploadMutation.isPending}
-          lastUploadedFile={lastUploadedFile}
-          uploadSuccess={uploadSuccess}
-        />
+        <Card>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Отправка в НБКИ
+            </Typography>
 
-        <TicketsSection
-          ticketCount={ticketCount}
-          enabled={ticketsEnabled}
-          ticketStates={ticketStates}
-          submission={lastFileData?.submission}
-          ticketUrls={lastFileData?.ticketUrls}
-          pollIntervals={{
-            ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-            ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-          }}
-          onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-          onStopPolling={handleStopPolling}
-          onDownload={handleDownload}
-          ticketBaseUrls={config?.nbkiTicketBaseUrls}
-        />
+            <UploadSection
+              bare
+              selectedFile={selectedFile}
+              onFileSelect={handleFileSelect}
+              onUpload={handleUpload}
+              isUploading={uploadMutation.isPending}
+              lastUploadedFile={lastUploadedFile}
+              uploadSuccess={uploadSuccess}
+            />
+
+            <Divider sx={{ my: 3 }} />
+
+            <Typography variant="subtitle2" gutterBottom>
+              Выбрать другой документ для запроса тикетов
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              По умолчанию тикеты запрашиваются для только что отправленного файла. Чтобы запросить
+              тикеты для другого документа из журнала — введите его номер/имя и нажмите «Выбрать».
+            </Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 1 }}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Номер / имя XML"
+                placeholder="9N01BB000001_20260515_155504"
+                value={docQuery}
+                onChange={(event) => setDocQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') handleActivateDocument();
+                }}
+              />
+              <Button
+                variant="outlined"
+                startIcon={docChecking ? <CircularProgress size={18} color="inherit" /> : <SearchIcon />}
+                onClick={handleActivateDocument}
+                disabled={docChecking || !docQuery.trim()}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                Выбрать
+              </Button>
+            </Stack>
+            {docCheckError && (
+              <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDocCheckError(null)}>
+                {docCheckError}
+              </Alert>
+            )}
+
+            <Divider sx={{ my: 3 }} />
+
+            <TicketsSection
+              bare
+              ticketCount={ticketCount}
+              enabled={ticketsEnabled}
+              currentDocumentLabel={lastUploadedFile}
+              ticketStates={ticketStates}
+              submission={lastFileData?.submission}
+              ticketUrls={lastFileData?.ticketUrls}
+              pollIntervals={{
+                ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+                ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+              }}
+              onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+              onStopPolling={handleStopPolling}
+              onDownload={handleDownload}
+              ticketBaseUrls={config?.nbkiTicketBaseUrls}
+            />
+          </CardContent>
+        </Card>
 
         <JournalSearchSection
           onDocumentActivated={() => {
