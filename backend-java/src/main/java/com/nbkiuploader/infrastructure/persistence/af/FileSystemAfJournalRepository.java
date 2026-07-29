@@ -142,7 +142,8 @@ public class FileSystemAfJournalRepository implements AfJournalRepository {
             return List.of();
         }
 
-        documents.sort((a, b) -> Instant.parse(b.sentAt()).compareTo(Instant.parse(a.sentAt())));
+        documents.sort(Comparator.<AfDocumentSnapshot, Instant>comparing(d -> Instant.parse(d.sentAt())).reversed()
+                .thenComparing(AfDocumentSnapshot::documentBaseName));
         return documents;
     }
 

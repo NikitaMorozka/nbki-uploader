@@ -240,32 +240,34 @@ public class FileSystemJournalRepository implements JournalRepository {
             return List.of();
         }
 
-        entries.sort((a, b) -> b.sentAt().compareTo(a.sentAt()));
+        entries.sort(Comparator.comparing(NbkiDocumentHistoryEntry::sentAt).reversed()
+                .thenComparing(NbkiDocumentHistoryEntry::documentBaseName));
         return entries;
     }
 
     /**
-     * Сначала пробуем разобрать дату/время из самого имени документа ({@code ..._yyyyMMdd_HHmmss}
-     * — стандартный формат имени XML НБКИ), а если оно не совпадает с этим форматом — берём
-     * время изменения zip-файла как более грубую, но всё же осмысленную оценку.
+     * Реальное время отправки — момент записи zip-файла на диск (mtime), а не дата,
+     * зашитая в имя документа ({@code ..._yyyyMMdd_HHmmss}): имя формируется в момент
+     * подготовки XML и может не совпадать с фактическим временем отправки в НБКИ.
+     * Разбор даты из имени остаётся только как крайний резерв, если zip недоступен.
      */
     private String deriveSentAt(String documentBaseName, Path dir) {
-        Matcher m = DATE_SUFFIX.matcher(documentBaseName);
-        if (m.matches()) {
-            try {
-                LocalDateTime ldt = LocalDateTime.parse(m.group(1) + m.group(2), DATE_SUFFIX_FORMAT);
-                return ldt.atZone(ZoneId.systemDefault()).toInstant().toString();
-            } catch (Exception ignored) {
-                // имя похоже на дату, но не распарсилось — падаем на mtime ниже
-            }
-        }
         try {
             Path zip = dir.resolve(documentBaseName + ".zip");
             if (Files.exists(zip)) {
                 return Files.getLastModifiedTime(zip).toInstant().toString();
             }
         } catch (IOException ignored) {
-            // не критично — просто пропустим документ выше по стеку
+            // не критично — попробуем дату из имени ниже
+        }
+        Matcher m = DATE_SUFFIX.matcher(documentBaseName);
+        if (m.matches()) {
+            try {
+                LocalDateTime ldt = LocalDateTime.parse(m.group(1) + m.group(2), DATE_SUFFIX_FORMAT);
+                return ldt.atZone(ZoneId.systemDefault()).toInstant().toString();
+            } catch (Exception ignored) {
+                // имя похоже на дату, но не распарсилось
+            }
         }
         return null;
     }
