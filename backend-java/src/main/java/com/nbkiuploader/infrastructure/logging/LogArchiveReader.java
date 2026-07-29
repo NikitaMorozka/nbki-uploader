@@ -15,11 +15,11 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -47,12 +47,8 @@ public class LogArchiveReader {
         if (logFile == null) {
             return "Логирование в файл не настроено (logging.file.name пусто)";
         }
-        Path dir = logFile.getParent();
-        if (dir == null || !Files.isDirectory(dir)) {
-            return "Папка с логами не найдена на сервере: " + dir;
-        }
         if (listLogFiles().isEmpty()) {
-            return "Лог-файл не найден: " + logFile;
+            return "Лог-файл не найден или недоступен для чтения на сервере: " + logFile;
         }
         return null;
     }
@@ -66,25 +62,42 @@ public class LogArchiveReader {
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * Текущий файл проверяем напрямую по известному пути — это требует только прав на чтение
+     * самого файла, а не на листинг папки. На Unix эти права разделены: процесс вполне может
+     * читать конкретный файл в каталоге, у которого нет прав "r" на сам каталог (только "x" на
+     * путь к нему) — в этом случае {@code Files.list(dir)} упадёт с AccessDeniedException, и
+     * раньше это тихо превращалось в "логов нет вообще", хотя текущий файл на самом деле читался
+     * бы нормально. Ротированные файлы (*.gz) при таком раскладе не найдутся, но хотя бы
+     * актуальный app.log остаётся доступен.
+     */
     private List<Path> listLogFiles() {
         if (logFile == null) {
             log.warn("Выгрузка логов: logging.file.name не настроен");
             return List.of();
         }
+
+        List<Path> files = new ArrayList<>();
+        if (Files.isReadable(logFile)) {
+            files.add(logFile);
+        }
+
         Path dir = logFile.getParent();
         String baseName = logFile.getFileName().toString();
-        if (dir == null || !Files.isDirectory(dir)) {
-            return List.of();
+        if (dir != null && Files.isDirectory(dir)) {
+            try (var stream = Files.list(dir)) {
+                stream.filter(p -> !p.equals(logFile) && p.getFileName().toString().startsWith(baseName))
+                        .forEach(files::add);
+            } catch (IOException e) {
+                log.warn("Выгрузка логов: не удалось прочитать директорию {} — возможно, не хватает прав "
+                                + "на листинг папки (не то же самое, что права на сам файл); ротированные "
+                                + "архивы не будут учтены: {}",
+                        dir, e.getMessage());
+            }
         }
-        try (var stream = Files.list(dir)) {
-            return stream
-                    .filter(p -> p.getFileName().toString().startsWith(baseName))
-                    .sorted(Comparator.comparing(this::lastModifiedSafe))
-                    .collect(Collectors.toList());
-        } catch (IOException e) {
-            log.warn("Выгрузка логов: не удалось прочитать директорию {}: {}", dir, e.getMessage());
-            return List.of();
-        }
+
+        files.sort(Comparator.comparing(this::lastModifiedSafe));
+        return files;
     }
 
     private Instant lastModifiedSafe(Path path) {
