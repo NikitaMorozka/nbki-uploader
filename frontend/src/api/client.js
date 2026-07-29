@@ -150,8 +150,8 @@ export async function revealExpressSettings(password) {
   return data;
 }
 
-export async function downloadNbkiLogs(from, to) {
-  const { data } = await api.get('/nbki/settings/logs', { params: { from, to } });
+export async function downloadNbkiLogs(from, to, password) {
+  const { data } = await api.post('/nbki/settings/logs', { from, to, password });
   return data;
 }
 

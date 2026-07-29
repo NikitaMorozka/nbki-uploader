@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
@@ -87,9 +86,18 @@ public class NbkiSettingsController {
         }
     }
 
-    /** Выгрузка строк лог-файла приложения за промежуток времени — from/to в формате datetime-local (без TZ, локальное время сервера). */
-    @GetMapping("/api/nbki/settings/logs")
-    public ResponseEntity<Map<String, Object>> downloadLogs(@RequestParam String from, @RequestParam String to) {
+    /** Выгрузка строк лог-файла приложения за промежуток времени — from/to в формате datetime-local (без TZ, локальное время сервера). Защищено паролем, как и изменение настроек. */
+    @PostMapping("/api/nbki/settings/logs")
+    public ResponseEntity<Map<String, Object>> downloadLogs(@RequestBody Map<String, Object> requestBody) {
+        String password = requestBody.get("password") == null ? null : String.valueOf(requestBody.get("password"));
+        if (!settings.verifyPassword(password)) {
+            log.warn("Настройки НБКИ: неверный пароль при попытке скачать логи");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "message", "Неверный пароль"));
+        }
+
+        String from = String.valueOf(requestBody.get("from"));
+        String to = String.valueOf(requestBody.get("to"));
+
         Instant fromInstant;
         Instant toInstant;
         try {

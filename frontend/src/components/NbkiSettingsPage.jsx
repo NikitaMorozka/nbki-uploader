@@ -233,18 +233,26 @@ export default function NbkiSettingsPage() {
     setDialogError(null);
   };
 
-  const handleDownloadLogs = async () => {
+  const handleDownloadLogs = async (password) => {
     setLogsError(null);
     setLogsDownloading(true);
     try {
-      const data = await downloadNbkiLogs(logFrom, logTo);
+      const data = await downloadNbkiLogs(logFrom, logTo, password);
       if (data.success && data.fileData) {
         downloadBase64File(data.fileData, data.downloadFilename || 'nbki-log.log', data.contentType || 'text/plain');
+        setDialogAction(null);
       } else {
         setLogsError(data.message || 'Не удалось получить логи');
+        setDialogAction(null);
       }
     } catch (err) {
-      setLogsError(parseApiError(err).message);
+      const parsed = parseApiError(err);
+      if (parsed.status === 401) {
+        setDialogError(parsed.message);
+      } else {
+        setLogsError(parsed.message);
+        setDialogAction(null);
+      }
     } finally {
       setLogsDownloading(false);
     }
@@ -258,6 +266,8 @@ export default function NbkiSettingsPage() {
       resetMutation.mutate(password);
     } else if (dialogAction === 'reveal-express') {
       revealMutation.mutate(password);
+    } else if (dialogAction === 'download-logs') {
+      handleDownloadLogs(password);
     }
   };
 
@@ -269,11 +279,12 @@ export default function NbkiSettingsPage() {
     );
   }
 
-  const pending = updateMutation.isPending || resetMutation.isPending || revealMutation.isPending;
+  const pending = updateMutation.isPending || resetMutation.isPending || revealMutation.isPending || logsDownloading;
   const dialogLabels = {
     save: 'сохранить настройки',
     reset: 'сбросить настройки к значениям из .env',
     'reveal-express': 'посмотреть и изменить настройки Express',
+    'download-logs': 'скачать логи',
   };
 
   return (
@@ -651,7 +662,7 @@ export default function NbkiSettingsPage() {
             <Button
               variant="contained"
               startIcon={logsDownloading ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />}
-              onClick={handleDownloadLogs}
+              onClick={() => openDialog('download-logs')}
               disabled={logsDownloading || !logFrom || !logTo}
             >
               Скачать логи
