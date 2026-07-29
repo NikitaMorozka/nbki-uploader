@@ -14,6 +14,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import NbkiStatusChip from './NbkiStatusChip';
 import { getNbkiHistory, parseApiError } from '../api/client';
 
@@ -37,6 +39,25 @@ export default function NbkiHistorySection({ selectedKey, onSelectDocument }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
+  const [sortBy, setSortBy] = useState('date'); // 'date' | 'name'
+  const [sortDir, setSortDir] = useState('desc'); // 'asc' | 'desc'
+
+  const handleSortByChange = (field) => {
+    if (sortBy === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir(field === 'date' ? 'desc' : 'asc');
+    }
+  };
+
+  const sortedHistory = [...history].sort((a, b) => {
+    const cmp =
+      sortBy === 'date'
+        ? new Date(a.sentAt || 0) - new Date(b.sentAt || 0)
+        : a.documentBaseName.localeCompare(b.documentBaseName);
+    return sortDir === 'asc' ? cmp : -cmp;
+  });
 
   const fetchHistory = async () => {
     setLoading(true);
@@ -132,6 +153,38 @@ export default function NbkiHistorySection({ selectedKey, onSelectDocument }) {
           </Alert>
         )}
 
+        {history.length > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              Сортировка:
+            </Typography>
+            <Button
+              size="small"
+              variant={sortBy === 'date' ? 'contained' : 'outlined'}
+              endIcon={
+                sortBy === 'date' ? (
+                  sortDir === 'desc' ? <ArrowDownwardIcon fontSize="small" /> : <ArrowUpwardIcon fontSize="small" />
+                ) : null
+              }
+              onClick={() => handleSortByChange('date')}
+            >
+              По дате
+            </Button>
+            <Button
+              size="small"
+              variant={sortBy === 'name' ? 'contained' : 'outlined'}
+              endIcon={
+                sortBy === 'name' ? (
+                  sortDir === 'desc' ? <ArrowDownwardIcon fontSize="small" /> : <ArrowUpwardIcon fontSize="small" />
+                ) : null
+              }
+              onClick={() => handleSortByChange('name')}
+            >
+              По имени
+            </Button>
+          </Stack>
+        )}
+
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress />
@@ -142,7 +195,7 @@ export default function NbkiHistorySection({ selectedKey, onSelectDocument }) {
           </Typography>
         ) : (
           <Stack spacing={1}>
-            {history.map((doc) => {
+            {sortedHistory.map((doc) => {
               const key = `${doc.year}-${doc.documentBaseName}`;
               const isSelected = selectedKey === key;
               return (

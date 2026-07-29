@@ -27,6 +27,8 @@ import SearchIcon from '@mui/icons-material/Search';
 import FolderOffIcon from '@mui/icons-material/FolderOff';
 import CancelIcon from '@mui/icons-material/Cancel';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import UploadSection from './UploadSection';
 import TicketsSection from './TicketsSection';
 import PasswordDialog from './PasswordDialog';
@@ -707,6 +709,8 @@ export default function AfHistoryPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [history, setHistory] = useState([]);
+  const [sortBy, setSortBy] = useState('date'); // 'date' | 'name'
+  const [sortDir, setSortDir] = useState('desc'); // 'asc' | 'desc'
   const [downloadingKey, setDownloadingKey] = useState(null);
   const [cancellingKey, setCancellingKey] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -764,6 +768,23 @@ export default function AfHistoryPage() {
   };
 
   const sameDoc = (a, b) => a.documentBaseName === b.documentBaseName && String(a.year) === String(b.year);
+
+  const handleSortByChange = (field) => {
+    if (sortBy === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir(field === 'date' ? 'desc' : 'asc');
+    }
+  };
+
+  const sortedHistory = [...history].sort((a, b) => {
+    const cmp =
+      sortBy === 'date'
+        ? new Date(a.sentAt || 0) - new Date(b.sentAt || 0)
+        : a.documentBaseName.localeCompare(b.documentBaseName);
+    return sortDir === 'asc' ? cmp : -cmp;
+  });
 
   const refreshDocumentState = async (doc) => {
     try {
@@ -914,6 +935,38 @@ export default function AfHistoryPage() {
             </Button>
           </Stack>
 
+          {history.length > 0 && (
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+              <Typography variant="body2" color="text.secondary">
+                Сортировка:
+              </Typography>
+              <Button
+                size="small"
+                variant={sortBy === 'date' ? 'contained' : 'outlined'}
+                endIcon={
+                  sortBy === 'date' ? (
+                    sortDir === 'desc' ? <ArrowDownwardIcon fontSize="small" /> : <ArrowUpwardIcon fontSize="small" />
+                  ) : null
+                }
+                onClick={() => handleSortByChange('date')}
+              >
+                По дате
+              </Button>
+              <Button
+                size="small"
+                variant={sortBy === 'name' ? 'contained' : 'outlined'}
+                endIcon={
+                  sortBy === 'name' ? (
+                    sortDir === 'desc' ? <ArrowDownwardIcon fontSize="small" /> : <ArrowUpwardIcon fontSize="small" />
+                  ) : null
+                }
+                onClick={() => handleSortByChange('name')}
+              >
+                По имени
+              </Button>
+            </Stack>
+          )}
+
           {loading ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
               <CircularProgress />
@@ -924,7 +977,7 @@ export default function AfHistoryPage() {
             </Typography>
           ) : (
             <Stack spacing={1}>
-              {history.map((doc) => {
+              {sortedHistory.map((doc) => {
                 const key = `${doc.year}-${doc.documentBaseName}`;
                 const isSelected = selectedKey === key;
                 return (
