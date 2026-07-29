@@ -1,5 +1,6 @@
 package com.nbkiuploader.infrastructure.persistence;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nbkiuploader.domain.TicketXmlAnalyzer;
 import com.nbkiuploader.domain.exception.NotFoundException;
 import com.nbkiuploader.domain.model.DocumentArchive;
@@ -7,10 +8,13 @@ import com.nbkiuploader.domain.model.DocumentMatch;
 import com.nbkiuploader.domain.model.DocumentSnapshot;
 import com.nbkiuploader.domain.model.NbkiDocumentHistoryEntry;
 import com.nbkiuploader.domain.model.NbkiDocumentStatus;
+import com.nbkiuploader.domain.model.NbkiJournalStatus;
 import com.nbkiuploader.domain.model.NbkiTicketStatusEntry;
 import com.nbkiuploader.domain.model.TicketAnalysis;
 import com.nbkiuploader.domain.port.JournalRepository;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
 import java.io.ByteArrayOutputStream;
@@ -39,12 +43,16 @@ import java.util.zip.ZipOutputStream;
 @Repository
 public class FileSystemJournalRepository implements JournalRepository {
 
+    private static final Logger log = LoggerFactory.getLogger(FileSystemJournalRepository.class);
+
     private static final List<String> UPLOAD_EXTENSIONS = List.of(".zip.enc", ".zip.p7m", ".zip.sig");
 
     private final Path journalRoot;
+    private final ObjectMapper objectMapper;
 
-    public FileSystemJournalRepository(AppProperties properties) {
+    public FileSystemJournalRepository(AppProperties properties, ObjectMapper objectMapper) {
         this.journalRoot = Path.of(properties.dataDir()).resolve("journal");
+        this.objectMapper = objectMapper;
     }
 
     private Path documentDir(String documentBaseName, String year) {
@@ -67,6 +75,33 @@ public class FileSystemJournalRepository implements JournalRepository {
     @Override
     public void saveZip(String documentBaseName, byte[] zipBytes) {
         writeFile(documentBaseName, documentBaseName + ".zip", zipBytes);
+        writeSentStatus(documentBaseName, String.valueOf(Year.now().getValue()));
+    }
+
+    /** Фиксирует реальный момент отправки — вызывается сразу после того, как zip сохранён в журнал. */
+    private void writeSentStatus(String documentBaseName, String year) {
+        try {
+            NbkiJournalStatus status = new NbkiJournalStatus(documentBaseName, Instant.now().toString());
+            objectMapper.writeValue(statusPath(documentBaseName, year).toFile(), status);
+        } catch (IOException e) {
+            log.warn("Не удалось записать status.json для документа {}: {}", documentBaseName, e.getMessage());
+        }
+    }
+
+    private Path statusPath(String documentBaseName, String year) {
+        return documentDir(documentBaseName, year).resolve("status.json");
+    }
+
+    /** {@code null}, если файла нет — старые папки журнала, созданные до появления status.json. */
+    private NbkiJournalStatus readStatus(String documentBaseName, String year) {
+        Path path = statusPath(documentBaseName, year);
+        if (!Files.exists(path)) return null;
+        try {
+            return objectMapper.readValue(path.toFile(), NbkiJournalStatus.class);
+        } catch (IOException e) {
+            log.warn("Не удалось прочитать status.json для документа {}: {}", documentBaseName, e.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -218,7 +253,7 @@ public class FileSystemJournalRepository implements JournalRepository {
                     for (Path docDir : (Iterable<Path>) docs::iterator) {
                         if (!Files.isDirectory(docDir)) continue;
                         String documentBaseName = docDir.getFileName().toString();
-                        String sentAt = deriveSentAt(documentBaseName, docDir);
+                        String sentAt = deriveSentAt(documentBaseName, year, docDir);
                         if (sentAt == null) continue;
 
                         long sentAtMs;
@@ -246,12 +281,17 @@ public class FileSystemJournalRepository implements JournalRepository {
     }
 
     /**
-     * Реальное время отправки — момент записи zip-файла на диск (mtime), а не дата,
-     * зашитая в имя документа ({@code ..._yyyyMMdd_HHmmss}): имя формируется в момент
-     * подготовки XML и может не совпадать с фактическим временем отправки в НБКИ.
-     * Разбор даты из имени остаётся только как крайний резерв, если zip недоступен.
+     * Реальное время отправки — сначала status.json (пишется в момент фактической отправки,
+     * см. {@link #writeSentStatus}), затем mtime zip-файла как более грубая, но всё же реальная
+     * оценка, и только для старых папок журнала без status.json — дата, зашитая в имя документа
+     * ({@code ..._yyyyMMdd_HHmmss}), которая отражает момент подготовки XML, а не отправки.
      */
-    private String deriveSentAt(String documentBaseName, Path dir) {
+    private String deriveSentAt(String documentBaseName, String year, Path dir) {
+        NbkiJournalStatus status = readStatus(documentBaseName, year);
+        if (status != null && status.uploadedAt() != null) {
+            return status.uploadedAt();
+        }
+
         try {
             Path zip = dir.resolve(documentBaseName + ".zip");
             if (Files.exists(zip)) {
