@@ -950,79 +950,87 @@ export default function AfHistoryPage() {
                     }}
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                          {doc.documentBaseName}
-                        </Typography>
-                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mt: 0.5 }}>
-                          <SourceChip source={doc.status?.source} />
-                          <Typography variant="caption" color="text.secondary">
-                            {doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}
-                          </Typography>
-                        </Stack>
-                      </Box>
+                      <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                        {doc.documentBaseName}
+                      </Typography>
                       <StatusChip status={doc.status} />
                     </Stack>
 
-                    <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mt: 1 }}>
-                      {isCancellable(doc) && (
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      flexWrap="wrap"
+                      spacing={1}
+                      sx={{ mt: 0.5, rowGap: 1 }}
+                    >
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <SourceChip source={doc.status?.source} />
+                        <Typography variant="caption" color="text.secondary">
+                          {doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}
+                        </Typography>
+                      </Stack>
+
+                      <Stack direction="row" spacing={1} flexWrap="wrap">
+                        {isCancellable(doc) && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={
+                              cancellingKey === key ? (
+                                <CircularProgress size={16} color="inherit" />
+                              ) : (
+                                <CancelIcon />
+                              )
+                            }
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleCancel(doc);
+                            }}
+                            disabled={cancellingKey === key}
+                          >
+                            Отменить
+                          </Button>
+                        )}
                         <Button
                           size="small"
                           variant="outlined"
-                          color="error"
+                          color="success"
                           startIcon={
-                            cancellingKey === key ? (
+                            changingStatusKey === key ? (
                               <CircularProgress size={16} color="inherit" />
                             ) : (
-                              <CancelIcon />
+                              <CheckCircleIcon />
                             )
                           }
                           onClick={(event) => {
                             event.stopPropagation();
-                            handleCancel(doc);
+                            handleChangeStatus(doc);
                           }}
-                          disabled={cancellingKey === key}
+                          disabled={changingStatusKey === key}
                         >
-                          Отменить
+                          Статус
                         </Button>
-                      )}
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="success"
-                        startIcon={
-                          changingStatusKey === key ? (
-                            <CircularProgress size={16} color="inherit" />
-                          ) : (
-                            <CheckCircleIcon />
-                          )
-                        }
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleChangeStatus(doc);
-                        }}
-                        disabled={changingStatusKey === key}
-                      >
-                        Статус
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        startIcon={
-                          downloadingKey === key ? (
-                            <CircularProgress size={16} color="inherit" />
-                          ) : (
-                            <DownloadIcon />
-                          )
-                        }
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleDownload(doc);
-                        }}
-                        disabled={downloadingKey === key}
-                      >
-                        ZIP
-                      </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={
+                            downloadingKey === key ? (
+                              <CircularProgress size={16} color="inherit" />
+                            ) : (
+                              <DownloadIcon />
+                            )
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleDownload(doc);
+                          }}
+                          disabled={downloadingKey === key}
+                        >
+                          ZIP
+                        </Button>
+                      </Stack>
                     </Stack>
                   </Box>
                 );
