@@ -139,9 +139,9 @@ public class AfWatchScheduler {
             log.info("AF watch: отмена {} — документ не в очереди (уже завершён или не обрабатывается)", documentBaseName);
             return AfCancelResult.notActive();
         }
-        deleteFileAndEmptyParent(retry != null ? retry.xmlPath().toString() : null);
-        deleteFileAndEmptyParent(t1 != null ? t1.pendingCleanupPath() : null);
-        deleteFileAndEmptyParent(t2 != null ? t2.pendingCleanupPath() : null);
+        moveToCancelledAndCleanupParent(retry != null ? retry.xmlPath().toString() : null);
+        moveToCancelledAndCleanupParent(t1 != null ? t1.pendingCleanupPath() : null);
+        moveToCancelledAndCleanupParent(t2 != null ? t2.pendingCleanupPath() : null);
         journalRepository.writeStatus(documentBaseName, String.valueOf(Year.now().getValue()),
                 AfStatusPatch.cleared("cancelled", "Отменено пользователем"));
         log.info("AF watch: отменена обработка (снято с ожидания тикета): documentBaseName={}", documentBaseName);
@@ -532,6 +532,38 @@ public class AfWatchScheduler {
         Path path = Path.of(pendingCleanupPath);
         deleteQuietly(path);
         Path parent = path.getParent();
+        if (parent == null) return;
+        try (var siblings = Files.list(parent)) {
+            if (siblings.findAny().isEmpty()) {
+                Files.delete(parent);
+            }
+        } catch (IOException ignored) {
+            // не критично — папка останется пустой, почистится в следующий раз
+        }
+    }
+
+    /**
+     * Отмена документа — исходник ({@code pendingCleanupPath} в {@code share/jobs/} или
+     * {@code share/retry/}) не удаляется безвозвратно, а переносится в
+     * {@code share/cancelled/<год>/} для ручного разбора/повторной подачи, тем же способом,
+     * что и {@link #handleDuplicateDrop}. Родительская job/retry-папка убирается, если опустела.
+     */
+    private void moveToCancelledAndCleanupParent(String pendingCleanupPath) {
+        if (pendingCleanupPath == null || pendingCleanupPath.isBlank()) return;
+        Path source = Path.of(pendingCleanupPath);
+        if (Files.exists(source)) {
+            try {
+                Path cancelledDir = Path.of(properties.af().watchDir())
+                        .resolve("cancelled").resolve(String.valueOf(Year.now().getValue()));
+                Files.createDirectories(cancelledDir);
+                Path target = cancelledDir.resolve(System.currentTimeMillis() + "-" + source.getFileName());
+                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+                log.info("AF watch: отменённый исходник перемещён: {} -> {}", source, target);
+            } catch (IOException e) {
+                log.warn("AF watch: не удалось перенести отменённый файл {} в cancelled/: {}", source, e.getMessage());
+            }
+        }
+        Path parent = source.getParent();
         if (parent == null) return;
         try (var siblings = Files.list(parent)) {
             if (siblings.findAny().isEmpty()) {
