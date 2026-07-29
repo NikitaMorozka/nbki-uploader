@@ -163,16 +163,18 @@ public class NbkiSettingsController {
                 stringOrNull(body.get("nbkiUploadPathnm")),
                 ticketBaseUrls,
                 stringOrNull(body.get("nbkiOutPath")),
-                integerOrNull(body.get("afWatchMaxConcurrentJobs")),
                 booleanOrNull(body.get("expressAlertsEnabled")),
                 stringOrNull(body.get("expressUrl")),
                 stringOrNull(body.get("expressToken")),
                 stringOrNull(body.get("expressGroupChatId")),
                 stringOrNull(body.get("expressMentionUserHuid")),
                 stringOrNull(body.get("expressMentionUserName")),
-                notificationLevelOrNull(body.get("uploadNotifyLevel")),
-                notificationLevelOrNull(body.get("ticket1NotifyLevel")),
-                notificationLevelOrNull(body.get("ticket2NotifyLevel")),
+                notificationLevelOrNull(body.get("nbkiUploadNotifyLevel")),
+                notificationLevelOrNull(body.get("nbkiTicket1NotifyLevel")),
+                notificationLevelOrNull(body.get("nbkiTicket2NotifyLevel")),
+                notificationLevelOrNull(body.get("afUploadNotifyLevel")),
+                notificationLevelOrNull(body.get("afTicket1NotifyLevel")),
+                notificationLevelOrNull(body.get("afTicket2NotifyLevel")),
                 logLevelOrNull(body.get("logLevel"))
         );
     }
@@ -197,16 +199,6 @@ public class NbkiSettingsController {
 
     private String stringOrNull(Object value) {
         return value == null ? null : String.valueOf(value);
-    }
-
-    private Integer integerOrNull(Object value) {
-        if (value == null) return null;
-        if (value instanceof Number number) return number.intValue();
-        try {
-            return Integer.parseInt(String.valueOf(value).trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     private Boolean booleanOrNull(Object value) {

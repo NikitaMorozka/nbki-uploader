@@ -130,6 +130,11 @@ export async function getNbkiSettings() {
   return data;
 }
 
+export async function getSystemStatus() {
+  const { data } = await api.get('/system/status');
+  return data;
+}
+
 export async function updateNbkiSettings(patch) {
   const { data } = await api.put('/nbki/settings', patch);
   return data;
@@ -163,6 +168,11 @@ export async function getNbkiHistory(params = { period: '24h' }) {
 
 export async function refreshJournalTickets(documentBaseName, year) {
   const { data } = await api.post('/journal/refresh', { documentBaseName, year });
+  return data;
+}
+
+export async function activateNbkiDocument(documentBaseName) {
+  const { data } = await api.post('/journal/activate', { documentBaseName });
   return data;
 }
 

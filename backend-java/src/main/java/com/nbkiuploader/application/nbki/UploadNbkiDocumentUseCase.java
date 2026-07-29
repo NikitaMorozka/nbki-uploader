@@ -129,7 +129,7 @@ public class UploadNbkiDocumentUseCase {
                     outputFilename
             );
 
-            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, !uploadResult.success(), uploadResult.success()
+            expressNotifier.notify(ExpressNotifier.Stage.NBKI_UPLOAD, !uploadResult.success(), uploadResult.success()
                     ? ExpressAlertMessages.uploadSuccess(documentBaseName)
                     : ExpressAlertMessages.uploadFailed(documentBaseName,
                             uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
@@ -140,7 +140,7 @@ public class UploadNbkiDocumentUseCase {
             log.error("Ошибка подготовки файла: documentBaseName={}", documentBaseName, transformErr);
             submissionStateRepository.updateUpload("failed", "Ошибка подготовки или отправки",
                     transformErr.getMessage(), false, null, null);
-            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, true,
+            expressNotifier.notify(ExpressNotifier.Stage.NBKI_UPLOAD, true,
                     ExpressAlertMessages.uploadFailed(documentBaseName, transformErr.getMessage()));
         } finally {
             cleanup(sigPath, zipPath, encPath);

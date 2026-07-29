@@ -114,7 +114,7 @@ public class FetchAfTicketUseCase {
 
             journalRepository.saveTicketFile(resolvedDocumentBaseName, ticketNumber, extracted.downloadFilename(), extracted.xmlBytes());
             expressNotifier.notify(
-                    ticketNumber == 1 ? ExpressNotifier.Stage.TICKET1 : ExpressNotifier.Stage.TICKET2,
+                    ticketNumber == 1 ? ExpressNotifier.Stage.AF_TICKET1 : ExpressNotifier.Stage.AF_TICKET2,
                     analysis.hasError(),
                     ExpressAlertMessages.ticketReceived(resolvedDocumentBaseName, ticketNumber, analysis));
 

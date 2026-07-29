@@ -7,8 +7,12 @@ package com.nbkiuploader.domain.port;
  */
 public interface ExpressNotifier {
 
-    /** Этап пайплайна, к которому относится уведомление — управляет уровнем детализации из настроек. */
-    enum Stage { UPLOAD, TICKET1, TICKET2 }
+    /**
+     * Этап пайплайна, к которому относится уведомление — управляет уровнем детализации из
+     * настроек. НБКИ и AF разделены, чтобы детализацию можно было настраивать независимо
+     * (см. страницы "Отправка НБКИ" и "История AF" в настройках).
+     */
+    enum Stage { NBKI_UPLOAD, NBKI_TICKET1, NBKI_TICKET2, AF_UPLOAD, AF_TICKET1, AF_TICKET2 }
 
     void notify(Stage stage, boolean isError, String message);
 }

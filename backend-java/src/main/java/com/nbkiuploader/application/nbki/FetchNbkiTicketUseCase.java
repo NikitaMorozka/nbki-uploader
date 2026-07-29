@@ -101,7 +101,7 @@ public class FetchNbkiTicketUseCase {
             if (documentBaseName != null) {
                 journalRepository.saveTicketZip(documentBaseName, ticketNumber, decrypted.data());
                 expressNotifier.notify(
-                        ticketNumber == 1 ? ExpressNotifier.Stage.TICKET1 : ExpressNotifier.Stage.TICKET2,
+                        ticketNumber == 1 ? ExpressNotifier.Stage.NBKI_TICKET1 : ExpressNotifier.Stage.NBKI_TICKET2,
                         analysis.hasError(),
                         ExpressAlertMessages.ticketReceived(documentBaseName, ticketNumber, analysis));
             }

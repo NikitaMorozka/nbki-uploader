@@ -90,7 +90,7 @@ public class UploadAfDocumentUseCase {
 
             if (result.status() == 409) {
                 log.warn("AF: AF уже получал этот файл раньше (HTTP 409) — не ошибка, продолжаем как принятый: documentBaseName={}", documentBaseName);
-                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, false,
+                expressNotifier.notify(ExpressNotifier.Stage.AF_UPLOAD, false,
                         ExpressAlertMessages.uploadAlreadyReceived(documentBaseName));
             }
 
