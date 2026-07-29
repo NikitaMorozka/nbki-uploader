@@ -186,12 +186,12 @@ public class AfJournalController {
         body.put("ticketCount", properties.ticketCount());
         body.put("submission", submissionStateRepository.getState());
         body.put("upload", submissionStateRepository.getUploadStatus());
-        body.put("afBaseUrls", properties.af().ticketBaseUrls().stream()
-                .map(base -> trimTrailingSlash(base) + properties.af().uploadPath())
+        body.put("afBaseUrls", settings.afTicketBaseUrls().stream()
+                .map(base -> trimTrailingSlash(base) + settings.afUploadPath())
                 .toList());
         body.put("ticketUrls", filename.map(f -> Map.of(
-                1, AfFilenameBuilder.buildAfTicketPollTargets(properties.af().ticketBaseUrls(), f, 1),
-                2, AfFilenameBuilder.buildAfTicketPollTargets(properties.af().ticketBaseUrls(), f, 2)
+                1, AfFilenameBuilder.buildAfTicketPollTargets(settings.afTicketBaseUrls(), f, 1),
+                2, AfFilenameBuilder.buildAfTicketPollTargets(settings.afTicketBaseUrls(), f, 2)
         )).orElse(null));
         return body;
     }
@@ -199,7 +199,7 @@ public class AfJournalController {
     @GetMapping("/api/af/config")
     public Map<String, Object> config() {
         Optional<String> lastFile = lastUploadedFileStore.getLastUploadedFile();
-        String uploadUrl = trimTrailingSlash(properties.af().baseUrl()) + properties.af().uploadPath();
+        String uploadUrl = trimTrailingSlash(settings.afBaseUrl()) + settings.afUploadPath();
         Path exampleSigPath = Path.of(properties.af().dataDir(), "uploads", lastFile.orElse("DOCUMENT.ZST.SIG"));
 
         Map<String, Object> upload = new LinkedHashMap<>();
@@ -216,9 +216,9 @@ public class AfJournalController {
         body.put("ticketCount", properties.ticketCount());
         body.put("ticket1PollIntervalMs", properties.ticket1PollIntervalMs());
         body.put("ticket2PollIntervalMs", properties.ticket2PollIntervalMs());
-        body.put("afBaseUrl", properties.af().baseUrl());
-        body.put("afUploadPath", properties.af().uploadPath());
-        body.put("afTicketBaseUrls", properties.af().ticketBaseUrls());
+        body.put("afBaseUrl", settings.afBaseUrl());
+        body.put("afUploadPath", settings.afUploadPath());
+        body.put("afTicketBaseUrls", settings.afTicketBaseUrls());
         body.put("uploadPollIntervalMs", 2000);
         body.put("upload", upload);
         return body;

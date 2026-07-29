@@ -53,9 +53,11 @@ nbki:
   af:
     data-dir: ${AF_DATA_DIR:/opt/data-nbki/data-af}
     last-uploaded-file-name: ${AF_LAST_UPLOADED_FILE:af-last-uploaded-file.txt}
-    base-url: ${AF_BASE_URL:https://reports.test-alfa.nbki.ru}
+    # PRODUCTION-ONLY: file-hub.nbki.ru, not test-alfa — see NBKI support reply re: cert
+    # not registered on the test stand. Do not overwrite with test-release's value when porting.
+    base-url: ${AF_BASE_URL:https://file-hub.nbki.ru}
     upload-path: ${AF_UPLOAD_PATH:/af/v1/file}
-    ticket-base-urls: ${AF_TICKET_BASE_URLS:https://reports.test-alfa.nbki.ru}
+    ticket-base-urls: ${AF_TICKET_BASE_URLS:https://file-hub.nbki.ru}
     watch-dir: ${AF_WATCH_DIR:/opt/data-nbki/share}
     watch-interval-ms: ${AF_WATCH_INTERVAL_MS:60000}
     watch-stable-delay-ms: ${AF_WATCH_STABLE_DELAY_MS:5000}

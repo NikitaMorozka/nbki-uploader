@@ -8,6 +8,7 @@ import com.nbkiuploader.domain.port.af.AfSigner;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.domain.port.af.ZstdCompressor;
 import com.nbkiuploader.infrastructure.config.AppProperties;
+import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -31,16 +32,18 @@ public class SignAndUploadAfDocumentUseCase {
     private final AfTransport transport;
     private final AfJournalRepository journalRepository;
     private final AppProperties properties;
+    private final NbkiRuntimeSettings settings;
     private final ExpressNotifier expressNotifier;
 
     public SignAndUploadAfDocumentUseCase(AfSigner afSigner, ZstdCompressor compressor, AfTransport transport,
                                            AfJournalRepository journalRepository, AppProperties properties,
-                                           ExpressNotifier expressNotifier) {
+                                           NbkiRuntimeSettings settings, ExpressNotifier expressNotifier) {
         this.afSigner = afSigner;
         this.compressor = compressor;
         this.transport = transport;
         this.journalRepository = journalRepository;
         this.properties = properties;
+        this.settings = settings;
         this.expressNotifier = expressNotifier;
     }
 
@@ -62,7 +65,7 @@ public class SignAndUploadAfDocumentUseCase {
             }
 
             String outputFilename = sigPath.getFileName().toString();
-            String url = trimTrailingSlash(properties.af().baseUrl()) + properties.af().uploadPath() + "/" + outputFilename;
+            String url = settings.afBaseUrl() + settings.afUploadPath() + "/" + outputFilename;
 
             UploadResult uploadResult;
             try {

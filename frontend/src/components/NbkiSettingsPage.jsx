@@ -62,6 +62,9 @@ const EMPTY_FORM = {
   nbkiUploadPathnm: '',
   nbkiTicketBaseUrls: '',
   nbkiOutPath: '',
+  afBaseUrl: '',
+  afUploadPath: '',
+  afTicketBaseUrls: '',
   expressAlertsEnabled: false,
   expressUrl: '',
   expressToken: '',
@@ -88,6 +91,9 @@ function settingsToForm(settings) {
     nbkiUploadPathnm: settings.nbkiUploadPathnm || '',
     nbkiTicketBaseUrls: (settings.nbkiTicketBaseUrls || []).join(', '),
     nbkiOutPath: settings.nbkiOutPath || '',
+    afBaseUrl: settings.afBaseUrl || '',
+    afUploadPath: settings.afUploadPath || '',
+    afTicketBaseUrls: (settings.afTicketBaseUrls || []).join(', '),
     expressAlertsEnabled: settings.expressAlertsEnabled || false,
     expressUrl: settings.expressUrl || '',
     expressToken: settings.expressToken || '',
@@ -396,6 +402,42 @@ export default function NbkiSettingsPage() {
               label="NBKI_OUT_PATH"
               value={form.nbkiOutPath}
               onChange={handleTextField('nbkiOutPath')}
+            />
+          </Stack>
+
+          <Divider sx={{ mb: 3 }} />
+
+          <Typography variant="subtitle2" gutterBottom>
+            Адрес отправки AF
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Куда реально уходят документы АФ (мошенничество) — тестовый или продуктивный контур НБКИ.
+            Сертификат общий с обычной отправкой НБКИ (см. выше).
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
+            <TextField
+              size="small"
+              fullWidth
+              label="AF_BASE_URL"
+              placeholder="https://file-hub.nbki.ru"
+              value={form.afBaseUrl}
+              onChange={handleTextField('afBaseUrl')}
+            />
+            <TextField
+              size="small"
+              fullWidth
+              label="AF_UPLOAD_PATH"
+              value={form.afUploadPath}
+              onChange={handleTextField('afUploadPath')}
+            />
+            <TextField
+              size="small"
+              fullWidth
+              label="AF_TICKET_BASE_URLS"
+              placeholder="https://file-hub.nbki.ru"
+              value={form.afTicketBaseUrls}
+              onChange={handleTextField('afTicketBaseUrls')}
+              helperText="Несколько площадок через запятую"
             />
           </Stack>
 

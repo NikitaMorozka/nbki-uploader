@@ -57,6 +57,7 @@ public class NbkiRuntimeSettings {
                 properties.signCert(), properties.encryptCert(), properties.decryptThumbprint(),
                 properties.curlCprocspCert(), properties.baseUrl(), properties.uploadPath(),
                 properties.uploadPathnm(), properties.ticketBaseUrls(), properties.outPath(),
+                properties.af().baseUrl(), properties.af().uploadPath(), properties.af().ticketBaseUrls(),
                 properties.express().alertsEnabled(), properties.express().url(), properties.express().token(),
                 properties.express().groupChatId(), properties.express().mentionUserHuid(), properties.express().mentionUserName(),
                 NotificationLevel.ALL, NotificationLevel.ALL, NotificationLevel.ALL,
@@ -89,6 +90,9 @@ public class NbkiRuntimeSettings {
                 nonBlankOr(saved.uploadPathnm(), base.uploadPathnm()),
                 saved.ticketBaseUrls() != null && !saved.ticketBaseUrls().isEmpty() ? saved.ticketBaseUrls() : base.ticketBaseUrls(),
                 nonBlankOr(saved.outPath(), base.outPath()),
+                nonBlankOr(saved.afBaseUrl(), base.afBaseUrl()),
+                nonBlankOr(saved.afUploadPath(), base.afUploadPath()),
+                saved.afTicketBaseUrls() != null && !saved.afTicketBaseUrls().isEmpty() ? saved.afTicketBaseUrls() : base.afTicketBaseUrls(),
                 saved.expressAlertsEnabled(),
                 nonBlankOr(saved.expressUrl(), base.expressUrl()),
                 nonBlankOr(saved.expressToken(), base.expressToken()),
@@ -144,6 +148,18 @@ public class NbkiRuntimeSettings {
 
     public String outPath() {
         return current.outPath();
+    }
+
+    public String afBaseUrl() {
+        return current.afBaseUrl();
+    }
+
+    public String afUploadPath() {
+        return current.afUploadPath();
+    }
+
+    public List<String> afTicketBaseUrls() {
+        return current.afTicketBaseUrls();
     }
 
     public boolean expressAlertsEnabled() {
@@ -209,6 +225,7 @@ public class NbkiRuntimeSettings {
         return new NbkiOverridableSettings(
                 s.signCert(), s.encryptCert(), s.decryptThumbprint(), s.curlCprocspCert(),
                 s.baseUrl(), s.uploadPath(), s.uploadPathnm(), s.ticketBaseUrls(), s.outPath(),
+                s.afBaseUrl(), s.afUploadPath(), s.afTicketBaseUrls(),
                 s.expressAlertsEnabled(),
                 maskIfSet(s.expressUrl()), maskIfSet(s.expressToken()), maskIfSet(s.expressGroupChatId()),
                 maskIfSet(s.expressMentionUserHuid()), maskIfSet(s.expressMentionUserName()),
@@ -241,6 +258,9 @@ public class NbkiRuntimeSettings {
                 trimmedOrCurrent(patch.uploadPathnm(), current.uploadPathnm(), false),
                 nonEmptyListOrCurrent(patch.ticketBaseUrls(), current.ticketBaseUrls()),
                 trimmedOrCurrent(patch.outPath(), current.outPath(), false),
+                trimmedOrCurrent(patch.afBaseUrl(), current.afBaseUrl(), true),
+                trimmedOrCurrent(patch.afUploadPath(), current.afUploadPath(), false),
+                nonEmptyListOrCurrent(patch.afTicketBaseUrls(), current.afTicketBaseUrls()),
                 patch.expressAlertsEnabled() != null ? patch.expressAlertsEnabled() : current.expressAlertsEnabled(),
                 secretOrCurrent(patch.expressUrl(), current.expressUrl()),
                 secretOrCurrent(patch.expressToken(), current.expressToken()),
