@@ -65,6 +65,25 @@ public class FileSystemAfSubmissionStateRepository implements AfSubmissionStateR
     }
 
     @Override
+    public synchronized void activateDocument(String documentBaseName, String outputFilename) {
+        SubmissionState base = state != null ? state : SubmissionState.initial(documentBaseName, documentBaseName);
+        persist(new SubmissionState(
+                documentBaseName, base.originalName(), outputFilename, true, Instant.now(),
+                base.uploadResponse(), base.upload(), base.tickets()
+        ));
+    }
+
+    @Override
+    public synchronized void resetTickets() {
+        if (state == null) return;
+        Map<Integer, TicketState> tickets = new HashMap<>();
+        tickets.put(1, TicketState.empty());
+        tickets.put(2, TicketState.empty());
+        persist(new SubmissionState(state.documentBaseName(), state.originalName(), state.outputFilename(),
+                state.uploadSuccess(), state.uploadedAt(), state.uploadResponse(), state.upload(), tickets));
+    }
+
+    @Override
     public synchronized void updateUpload(String phase, String message, String error, Boolean uploadSuccess,
                                            String uploadResponse, String outputFilename) {
         if (state == null) return;

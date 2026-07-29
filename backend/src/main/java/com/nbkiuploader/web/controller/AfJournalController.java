@@ -10,8 +10,11 @@ import com.nbkiuploader.domain.port.af.AfSubmissionStateRepository;
 import com.nbkiuploader.domain.port.af.AfTransport;
 import com.nbkiuploader.infrastructure.config.AppProperties;
 import com.nbkiuploader.infrastructure.config.NbkiRuntimeSettings;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -134,6 +137,42 @@ public class AfJournalController {
         body.put("downloadFilename", archive.downloadFilename());
         body.put("contentType", "application/zip");
         body.put("fileData", Base64.getEncoder().encodeToString(archive.data()));
+        return ResponseEntity.ok(body);
+    }
+
+    /**
+     * Делает уже отправленный документ из журнала "текущим" для кнопок "Запросить тикет 1/2" в
+     * ручной отправке — без этого ручной запрос тикета всегда бил только по последнему
+     * загруженному в ЭТОЙ сессии файлу, а не по произвольному документу из журнала.
+     */
+    @PostMapping("/api/af/journal/activate")
+    public ResponseEntity<Map<String, Object>> activate(@RequestBody Map<String, Object> requestBody) {
+        String documentBaseName = String.valueOf(requestBody.getOrDefault("documentBaseName", "")).trim();
+        if (documentBaseName.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", "Укажите номер/имя документа"));
+        }
+
+        List<DocumentMatch> matches = journalRepository.findDocuments(documentBaseName).stream()
+                .filter(m -> m.documentBaseName().equals(documentBaseName))
+                .toList();
+        if (matches.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                    "success", false, "message", "Документ «" + documentBaseName + "» не найден в журнале"));
+        }
+
+        DocumentMatch match = matches.get(0);
+        AfDocumentSnapshot snapshot = journalRepository.getSnapshot(documentBaseName, match.year());
+        String uploadedFilename = snapshot.uploadFilename();
+
+        lastUploadedFileStore.saveLastUploadedFile(uploadedFilename);
+        submissionStateRepository.activateDocument(documentBaseName, uploadedFilename);
+        submissionStateRepository.resetTickets();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("documentBaseName", documentBaseName);
+        body.put("year", match.year());
+        body.put("uploadedFilename", uploadedFilename);
         return ResponseEntity.ok(body);
     }
 

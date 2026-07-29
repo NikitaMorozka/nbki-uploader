@@ -80,10 +80,16 @@ public class SignAndUploadAfDocumentUseCase {
                 }
             }
 
-            expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, !uploadResult.success(), uploadResult.success()
-                    ? ExpressAlertMessages.uploadSuccess(documentBaseName)
-                    : ExpressAlertMessages.uploadFailed(documentBaseName,
-                            uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
+            // HTTP 409 не считаем неудачей на этом уровне — AF уже принимал файл с таким именем
+            // раньше, это не ошибка, а особый случай, который разбирают вызывающие сценарии
+            // (AfWatchScheduler/UploadAfDocumentUseCase) — они сами шлют подходящее сообщение,
+            // не дублируя тут ложное "ошибка отправки" с сырым телом ответа.
+            if (uploadResult.status() != 409) {
+                expressNotifier.notify(ExpressNotifier.Stage.UPLOAD, !uploadResult.success(), uploadResult.success()
+                        ? ExpressAlertMessages.uploadSuccess(documentBaseName)
+                        : ExpressAlertMessages.uploadFailed(documentBaseName,
+                                uploadResult.body() != null ? uploadResult.body() : uploadResult.statusText()));
+            }
 
             return new Outcome(uploadResult.success(), uploadResult.status(), uploadResult.statusText(), uploadResult.body(),
                     outputFilename, documentBaseName, originalName);

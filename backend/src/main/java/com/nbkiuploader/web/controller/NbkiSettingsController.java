@@ -103,7 +103,18 @@ public class NbkiSettingsController {
         }
 
         log.info("Настройки НБКИ: запрошена выгрузка логов: from={}, to={}", fromInstant, toInstant);
+
+        String unavailable = logArchiveReader.unavailabilityReason();
+        if (unavailable != null) {
+            log.warn("Настройки НБКИ: выгрузка логов недоступна: {}", unavailable);
+            return ResponseEntity.status(404).body(Map.of("success", false, "message", unavailable));
+        }
+
         byte[] data = logArchiveReader.readRange(fromInstant, toInstant);
+        if (data.length == 0) {
+            return ResponseEntity.ok(Map.of("success", false,
+                    "message", "За выбранный период в логах нет записей — попробуйте другой диапазон"));
+        }
         String filename = "nbki-log_" + from.replace(":", "-") + "_" + to.replace(":", "-") + ".log";
 
         Map<String, Object> body = new LinkedHashMap<>();

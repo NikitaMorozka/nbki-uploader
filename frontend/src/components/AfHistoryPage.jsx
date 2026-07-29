@@ -8,6 +8,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Divider,
   FormControl,
   InputLabel,
   List,
@@ -17,12 +18,6 @@ import {
   Paper,
   Select,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   TextField,
   Typography,
 } from '@mui/material';
@@ -44,6 +39,7 @@ import {
   getConfigAf,
   getAfHistory,
   searchAfJournal,
+  activateAfDocument,
   downloadAfJournal,
   cancelAfWatchJob,
   setAfDocumentStatus,
@@ -295,6 +291,10 @@ function ManualAfUploadSection({ onUploaded }) {
   const [ticketStates, setTicketStates] = useState({});
   const [globalError, setGlobalError] = useState(null);
 
+  const [docQuery, setDocQuery] = useState('');
+  const [docChecking, setDocChecking] = useState(false);
+  const [docCheckError, setDocCheckError] = useState(null);
+
   const { data: config } = useQuery({
     queryKey: ['config-af'],
     queryFn: getConfigAf,
@@ -317,6 +317,27 @@ function ManualAfUploadSection({ onUploaded }) {
     }
     setSelectedFile(file);
     setGlobalError(null);
+  };
+
+  const handleActivateDocument = async () => {
+    const q = docQuery.trim();
+    if (!q) return;
+
+    setDocChecking(true);
+    setDocCheckError(null);
+    try {
+      const data = await activateAfDocument(q);
+      if (!data.success) {
+        setDocCheckError(data.message || 'Документ не найден');
+        return;
+      }
+      setTicketStates({});
+      queryClient.invalidateQueries({ queryKey: ['last-file-af'] });
+    } catch (err) {
+      setDocCheckError(parseApiError(err).message);
+    } finally {
+      setDocChecking(false);
+    }
   };
 
   const updateTicketPollState = useCallback((ticketNumber, patch) => {
@@ -593,41 +614,88 @@ function ManualAfUploadSection({ onUploaded }) {
   };
 
   return (
-    <>
-      <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
+    <Card>
+      <CardContent>
+        <Typography variant="h6" gutterBottom>
+          Ручная отправка
+        </Typography>
 
-      <UploadSection
-        title="Отправка информации о мошеничестве"
-        uploadButtonLabel="Отправить"
-        uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
-        successMessage="Файл успешно отправлен"
-        selectedFile={selectedFile}
-        onFileSelect={handleFileSelect}
-        onUpload={handleUpload}
-        isUploading={uploadMutation.isPending}
-        lastUploadedFile={lastUploadedFile}
-        uploadSuccess={uploadSuccess}
-      />
+        <ErrorAlert error={globalError} onClose={() => setGlobalError(null)} />
 
-      <TicketsSection
-        ticketCount={ticketCount}
-        enabled={ticketsEnabled}
-        ticketStates={ticketStates}
-        submission={lastFileData?.submission}
-        ticketUrls={lastFileData?.ticketUrls}
-        pollIntervals={{
-          ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
-          ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
-        }}
-        onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
-        onStopPolling={handleStopPolling}
-        onDownload={handleDownload}
-        ticketBaseUrls={config?.afTicketBaseUrls}
-        disabledHint="Сначала отправьте XML с информацией о мошенничестве"
-        downloadLabel="Скачать XML"
-        pollInfoExtra="Тикеты: .ZST.SIG → zstd -d → XML."
-      />
-    </>
+        <UploadSection
+          bare
+          uploadButtonLabel="Отправить"
+          uploadingMessage="Сжатие zstd, подпись CAdES-T и отправка…"
+          successMessage="Файл успешно отправлен"
+          selectedFile={selectedFile}
+          onFileSelect={handleFileSelect}
+          onUpload={handleUpload}
+          isUploading={uploadMutation.isPending}
+          lastUploadedFile={lastUploadedFile}
+          uploadSuccess={uploadSuccess}
+        />
+
+        <Divider sx={{ my: 3 }} />
+
+        <Typography variant="subtitle2" gutterBottom>
+          Выбрать другой документ для запроса тикетов
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          По умолчанию тикеты запрашиваются для только что отправленного файла. Чтобы запросить
+          тикеты для другого документа из журнала — введите его номер/имя и нажмите «Выбрать».
+        </Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 1 }}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Номер / имя XML"
+            placeholder="9N01BB000001_20260616_130605_AF"
+            value={docQuery}
+            onChange={(event) => setDocQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') handleActivateDocument();
+            }}
+          />
+          <Button
+            variant="outlined"
+            startIcon={docChecking ? <CircularProgress size={18} color="inherit" /> : <SearchIcon />}
+            onClick={handleActivateDocument}
+            disabled={docChecking || !docQuery.trim()}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Выбрать
+          </Button>
+        </Stack>
+        {docCheckError && (
+          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDocCheckError(null)}>
+            {docCheckError}
+          </Alert>
+        )}
+
+        <Divider sx={{ my: 3 }} />
+
+        <TicketsSection
+          bare
+          ticketCount={ticketCount}
+          enabled={ticketsEnabled}
+          currentDocumentLabel={lastUploadedFile}
+          ticketStates={ticketStates}
+          submission={lastFileData?.submission}
+          ticketUrls={lastFileData?.ticketUrls}
+          pollIntervals={{
+            ticket1Ms: config?.ticket1PollIntervalMs ?? 60000,
+            ticket2Ms: config?.ticket2PollIntervalMs ?? 300000,
+          }}
+          onFetchTicket={(num) => handleFetchTicket(num, { manual: true })}
+          onStopPolling={handleStopPolling}
+          onDownload={handleDownload}
+          ticketBaseUrls={config?.afTicketBaseUrls}
+          disabledHint="Сначала отправьте XML с информацией о мошенничестве"
+          downloadLabel="Скачать XML"
+          pollInfoExtra="Тикеты: .ZST.SIG → zstd -d → XML."
+        />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -855,132 +923,122 @@ export default function AfHistoryPage() {
               Нет отправленных файлов за выбранный период.
             </Typography>
           ) : (
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Документ</TableCell>
-                    <TableCell>Источник</TableCell>
-                    <TableCell>Отправлен</TableCell>
-                    <TableCell>Статус</TableCell>
-                    <TableCell align="right">Действие</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {history.map((doc) => {
-                    const key = `${doc.year}-${doc.documentBaseName}`;
-                    return (
-                      <TableRow
-                        key={key}
-                        hover
-                        selected={selectedKey === key}
-                        onClick={() => setSelected(doc)}
-                        sx={{
-                          cursor: 'pointer',
-                          ...(isErrorStatus(doc.status) && {
-                            bgcolor: (t) => alpha(t.palette.error.main, 0.08),
-                            '&:hover': { bgcolor: (t) => alpha(t.palette.error.main, 0.14) },
-                          }),
-                        }}
-                      >
-                        <TableCell>{doc.documentBaseName}</TableCell>
-                        <TableCell>
-                          <SourceChip source={doc.status?.source} />
-                        </TableCell>
-                        <TableCell>{doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}</TableCell>
-                        <TableCell>
-                          <StatusChip status={doc.status} />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Stack direction="row" spacing={1} justifyContent="flex-end">
-                            {isCancellable(doc) && (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="error"
-                                startIcon={
-                                  cancellingKey === key ? (
-                                    <CircularProgress size={16} color="inherit" />
-                                  ) : (
-                                    <CancelIcon />
-                                  )
-                                }
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleCancel(doc);
-                                }}
-                                disabled={cancellingKey === key}
-                              >
-                                Отменить
-                              </Button>
-                            )}
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="success"
-                              startIcon={
-                                changingStatusKey === key ? (
-                                  <CircularProgress size={16} color="inherit" />
-                                ) : (
-                                  <CheckCircleIcon />
-                                )
-                              }
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleChangeStatus(doc);
-                              }}
-                              disabled={changingStatusKey === key}
-                            >
-                              Статус
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={
-                                downloadingKey === key ? (
-                                  <CircularProgress size={16} color="inherit" />
-                                ) : (
-                                  <DownloadIcon />
-                                )
-                              }
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleDownload(doc);
-                              }}
-                              disabled={downloadingKey === key}
-                            >
-                              ZIP
-                            </Button>
-                          </Stack>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Stack spacing={1}>
+              {history.map((doc) => {
+                const key = `${doc.year}-${doc.documentBaseName}`;
+                const isSelected = selectedKey === key;
+                return (
+                  <Box
+                    key={key}
+                    onClick={() => setSelected(doc)}
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1,
+                      border: '1px solid',
+                      borderColor: isSelected ? 'primary.main' : 'divider',
+                      cursor: 'pointer',
+                      bgcolor: isSelected
+                        ? 'action.selected'
+                        : isErrorStatus(doc.status)
+                        ? (t) => alpha(t.palette.error.main, 0.08)
+                        : 'transparent',
+                      '&:hover': {
+                        bgcolor: isErrorStatus(doc.status)
+                          ? (t) => alpha(t.palette.error.main, 0.14)
+                          : 'action.hover',
+                      },
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                      <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                        {doc.documentBaseName}
+                      </Typography>
+                      <StatusChip status={doc.status} />
+                    </Stack>
+
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      flexWrap="wrap"
+                      spacing={1}
+                      sx={{ mt: 0.5, rowGap: 1 }}
+                    >
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <SourceChip source={doc.status?.source} />
+                        <Typography variant="caption" color="text.secondary">
+                          {doc.sentAt ? new Date(doc.sentAt).toLocaleString() : '-'}
+                        </Typography>
+                      </Stack>
+
+                      <Stack direction="row" spacing={1} flexWrap="wrap">
+                        {isCancellable(doc) && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={
+                              cancellingKey === key ? (
+                                <CircularProgress size={16} color="inherit" />
+                              ) : (
+                                <CancelIcon />
+                              )
+                            }
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleCancel(doc);
+                            }}
+                            disabled={cancellingKey === key}
+                          >
+                            Отменить
+                          </Button>
+                        )}
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="success"
+                          startIcon={
+                            changingStatusKey === key ? (
+                              <CircularProgress size={16} color="inherit" />
+                            ) : (
+                              <CheckCircleIcon />
+                            )
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleChangeStatus(doc);
+                          }}
+                          disabled={changingStatusKey === key}
+                        >
+                          Статус
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={
+                            downloadingKey === key ? (
+                              <CircularProgress size={16} color="inherit" />
+                            ) : (
+                              <DownloadIcon />
+                            )
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleDownload(doc);
+                          }}
+                          disabled={downloadingKey === key}
+                        >
+                          ZIP
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Box>
+                );
+              })}
+            </Stack>
           )}
         </CardContent>
       </Card>
-
-      {selected && (
-        <Card>
-          <CardContent>
-            <Typography variant="h6" gutterBottom>
-              Детали документа
-            </Typography>
-            <DocumentDetails
-              doc={selected}
-              downloading={downloadingKey === selectedKey}
-              cancelling={cancellingKey === selectedKey}
-              changingStatus={changingStatusKey === selectedKey}
-              onDownload={handleDownload}
-              onCancel={handleCancel}
-              onChangeStatus={handleChangeStatus}
-            />
-          </CardContent>
-        </Card>
-      )}
 
       <Card>
         <CardContent>
@@ -1039,6 +1097,25 @@ export default function AfHistoryPage() {
           )}
         </CardContent>
       </Card>
+
+      {selected && (
+        <Card>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Детали документа
+            </Typography>
+            <DocumentDetails
+              doc={selected}
+              downloading={downloadingKey === selectedKey}
+              cancelling={cancellingKey === selectedKey}
+              changingStatus={changingStatusKey === selectedKey}
+              onDownload={handleDownload}
+              onCancel={handleCancel}
+              onChangeStatus={handleChangeStatus}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <ManualAfUploadSection onUploaded={fetchHistory} />
 
