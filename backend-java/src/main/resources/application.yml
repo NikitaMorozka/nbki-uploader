@@ -6,7 +6,7 @@ logging:
   level:
     root: ${LOG_LEVEL:info}
   file:
-    name: ${LOG_FILE:/var/log/nbki-backend/app.log}
+    name: ${LOG_FILE:/opt/data-nbki/logs/app.log}
   logback:
     rollingpolicy:
       max-file-size: 50MB
