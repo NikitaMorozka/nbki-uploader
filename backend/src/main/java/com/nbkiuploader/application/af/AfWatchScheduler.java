@@ -68,6 +68,7 @@ public class AfWatchScheduler {
     // подождать" случай, поэтому оно не входит в ретраи ниже: по истечении документ просто
     // помечается ticket{N}_timeout, без повторной отправки.
     private static final long MAX_TICKET_WAIT_MS = 15 * 60 * 1000;
+    private static final long RECOVERED_TICKET_WAIT_MS = 24L * 60 * 60 * 1000;
 
     // Гарантии доставки: если отправка (сжатие/подпись/HTTP) не удалась — это "надо переслать".
     // Ретраи с нарастающим интервалом; после исчерпания — постоянная ошибка с алертом в Express.
@@ -117,10 +118,20 @@ public class AfWatchScheduler {
      */
     private record PendingTicket(String documentBaseName, String year, String originalFilename,
                                   String uploadedFilename, long waitingSinceMs, long lastPolledAtMs,
-                                  String pendingCleanupPath) {
+                                  String pendingCleanupPath, long timeoutMs) {
+
+        PendingTicket(String documentBaseName, String year,
+                      String originalFilename, String uploadedFilename,
+                      long waitingSinceMs, long lastPolledAtMs,
+                      String pendingCleanupPath) {
+            this(documentBaseName, year, originalFilename,
+                    uploadedFilename, waitingSinceMs, lastPolledAtMs,
+                    pendingCleanupPath, MAX_TICKET_WAIT_MS);
+        }
+
         PendingTicket withPolledNow() {
             return new PendingTicket(documentBaseName, year, originalFilename, uploadedFilename,
-                    waitingSinceMs, System.currentTimeMillis(), pendingCleanupPath);
+                    waitingSinceMs, System.currentTimeMillis(), pendingCleanupPath, timeoutMs);
         }
     }
 
@@ -208,7 +219,8 @@ public class AfWatchScheduler {
     @EventListener(ApplicationReadyEvent.class)
     public void recoverPendingTickets() {
         long now = System.currentTimeMillis();
-        long from = now - 7L * 24 * 60 * 60 * 1000;
+        long retryFrom = now - 7L * 24 * 60 * 60 * 1000;
+        long from = now - 90L * 24 * 60 * 60 * 1000;
         List<AfDocumentSnapshot> recent;
         try {
             recent = journalRepository.listDocuments(from, now);
@@ -226,6 +238,9 @@ public class AfWatchScheduler {
 
             String originalFilename = snapshot.documentBaseName() + ".xml";
             if ("upload_failed".equals(status.phase()) && status.retryCount() != null) {
+                if (Instant.parse(snapshot.sentAt()).toEpochMilli() < retryFrom) {
+                    continue;
+                }
                 Path retryPath = retryDocDir(snapshot.year(), snapshot.documentBaseName()).resolve(originalFilename);
                 if (Files.exists(retryPath)) {
                     long nextAttemptAtMs = parseInstantOrNow(status.nextRetryAt());
@@ -241,20 +256,18 @@ public class AfWatchScheduler {
             if (status.uploadedFilename() == null) continue;
 
             if ("waiting_ticket1".equals(status.phase())) {
-                long waitingSince = parseInstantOrNow(status.uploadedAt());
+                long waitingSince = now;
                 pendingTicket1.put(snapshot.documentBaseName(), new PendingTicket(
                         snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
-                        waitingSince, 0, status.pendingCleanupPath()));
+                        waitingSince, 0, status.pendingCleanupPath(), RECOVERED_TICKET_WAIT_MS));
                 restored1++;
                 log.info("AF watch: восстановлено ожидание тикета 1: documentBaseName={}, ждёт с {}",
                         snapshot.documentBaseName(), status.uploadedAt());
             } else if ("waiting_ticket2".equals(status.phase())) {
-                long waitingSince = status.ticket1() != null && status.ticket1().receivedAt() != null
-                        ? parseInstantOrNow(status.ticket1().receivedAt())
-                        : parseInstantOrNow(status.uploadedAt());
+                long waitingSince = now;
                 pendingTicket2.put(snapshot.documentBaseName(), new PendingTicket(
                         snapshot.documentBaseName(), snapshot.year(), originalFilename, status.uploadedFilename(),
-                        waitingSince, 0, status.pendingCleanupPath()));
+                        waitingSince, 0, status.pendingCleanupPath(), RECOVERED_TICKET_WAIT_MS));
                 restored2++;
                 log.info("AF watch: восстановлено ожидание тикета 2: documentBaseName={}", snapshot.documentBaseName());
             }
@@ -705,10 +718,10 @@ public class AfWatchScheduler {
         }
 
         long elapsed = System.currentTimeMillis() - p.waitingSinceMs();
-        if (elapsed >= MAX_TICKET_WAIT_MS) {
+        if (elapsed >= p.timeoutMs()) {
             pendingMap.remove(p.documentBaseName());
             String phase = ticketNumber == 1 ? "ticket1_timeout" : "ticket2_timeout";
-            String message = "Тикет " + ticketNumber + " не стал доступен за " + (MAX_TICKET_WAIT_MS / 60000) + " мин";
+            String message = "Тикет " + ticketNumber + " не стал доступен за " + (p.timeoutMs() / 60000) + " мин";
             // Таймаут — не логическое завершение, а неопределённость (не знаем, принял ли AF
             // документ) — статус отражает это как "timeout", но исходник из share/retry не
             // удаляем: он остаётся доступен для ручного разбирательства.
@@ -716,11 +729,11 @@ public class AfWatchScheduler {
             watchStateStore.recordError(p.originalFilename(), message);
             expressNotifier.notify(
                     ticketNumber == 1 ? ExpressNotifier.Stage.AF_TICKET1 : ExpressNotifier.Stage.AF_TICKET2, true,
-                    ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (MAX_TICKET_WAIT_MS / 60000)));
+                    ExpressAlertMessages.ticketTimeout(p.documentBaseName(), ticketNumber, (int) (p.timeoutMs() / 60000)));
             log.warn("AF poll{}: {} : uploadedFilename={}, documentBaseName={}", ticketNumber, message, p.uploadedFilename(), p.documentBaseName());
         } else {
             log.info("AF poll{}: тикет ещё не готов: documentBaseName={}, ждёт уже {} мс из {} мс максимум",
-                    ticketNumber, p.documentBaseName(), elapsed, MAX_TICKET_WAIT_MS);
+                    ticketNumber, p.documentBaseName(), elapsed, p.timeoutMs());
         }
         // иначе оставляем в карте (уже с обновлённым lastPolledAtMs) — проверим на следующем круге
     }
@@ -774,7 +787,7 @@ public class AfWatchScheduler {
         long now = System.currentTimeMillis();
         pendingTicket2.put(p.documentBaseName(), new PendingTicket(
                 p.documentBaseName(), p.year(), p.originalFilename(), p.uploadedFilename(), now, 0,
-                p.pendingCleanupPath()));
+                p.pendingCleanupPath(), p.timeoutMs()));
         log.info("AF poll1: документ поставлен в очередь ожидания тикета 2: documentBaseName={}", p.documentBaseName());
     }
 
