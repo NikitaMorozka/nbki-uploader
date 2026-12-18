@@ -66,7 +66,7 @@ public class CryptCpAfSigner implements AfSigner {
         // `cryptcp -unsign` парсится CryptoPro на Linux как `-u sign` (пытается открыть
         // хранилище "nsign"), поэтому извлечение делаем через -verify -attached.
         ProcessRunner.runOrThrow(List.of(
-                properties.cryptcpBin(), "-verify", "-attached", sigResolved.toString(), outputPath.toString()
+                properties.cryptcpBin(), "-verify", "-attached", "-verall", "-errchain", sigResolved.toString(), outputPath.toString()
         ), sigResolved.getParent(), properties.commandTimeoutMs());
 
         if (!Files.exists(outputPath)) {
